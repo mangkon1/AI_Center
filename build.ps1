@@ -4,7 +4,7 @@
     Build AI_Center.exe (single file, embedded web UI) after running the test suite.
 
 .PARAMETER Version
-    Version string injected with -X main.version (default: 1.1.0).
+    Version string injected with -X main.version (default: 1.1.1).
 
 .PARAMETER SkipTests
     Skip "go test ./..." and only build.
@@ -16,7 +16,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.1.0",
+    [string]$Version = "1.1.1",
     [switch]$SkipTests
 )
 

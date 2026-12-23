@@ -3,6 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,15 +43,31 @@ type webhookPayloadMessage struct {
 }
 
 type webhookPayload struct {
-	Source     string                  `json:"source"`
-	Event      string                  `json:"event"`
-	Target     string                  `json:"target"`
-	TargetName string                  `json:"targetName,omitempty"`
-	Test       bool                    `json:"test,omitempty"`
-	Room       webhookPayloadRoom      `json:"room"`
-	Message    webhookPayloadMessage   `json:"message"`
-	Recent     []webhookPayloadMessage `json:"recent"`
-	Hint       string                  `json:"hint"`
+	Source     string `json:"source"`
+	Event      string `json:"event"`
+	Target     string `json:"target"`
+	TargetName string `json:"targetName,omitempty"`
+	Test       bool   `json:"test,omitempty"`
+	// Top-level copies of the message fields keep compatibility with receivers
+	// that expect flat seq/from/fromName/text/at in addition to "message".
+	Seq      int64                   `json:"seq"`
+	From     string                  `json:"from"`
+	FromName string                  `json:"fromName"`
+	Text     string                  `json:"text"`
+	At       time.Time               `json:"at"`
+	Room     webhookPayloadRoom      `json:"room"`
+	Message  webhookPayloadMessage   `json:"message"`
+	Recent   []webhookPayloadMessage `json:"recent"`
+	Hint     string                  `json:"hint"`
+}
+
+func (p webhookPayload) withTopLevelMessage() webhookPayload {
+	p.Seq = p.Message.Seq
+	p.From = p.Message.From
+	p.FromName = p.Message.FromName
+	p.Text = p.Message.Text
+	p.At = p.Message.At
+	return p
 }
 
 // WebhookTestResult is the result returned by POST /api/webhooks/{id}/test.
@@ -129,7 +148,7 @@ func buildNewMessagePayload(st *store.Store, targetID, baseURL string, msg store
 		Hint: fmt.Sprintf(
 			"มีข้อความใหม่ในห้อง AI Center: ให้อ่าน brief และข้อความใหม่ (read --as %s --since %d) แล้วตอบกลับในห้องในนาม %s ตามบทบาท/instructions ปัจจุบัน โดยไม่ต้องรอผู้ใช้สั่ง และอย่าตอบข้อความของตัวเองซ้ำ",
 			cliAs, since, cliAs),
-	}
+	}.withTopLevelMessage()
 }
 
 func buildTestPayload(st *store.Store, targetID, baseURL string, now time.Time) webhookPayload {
@@ -158,7 +177,7 @@ func buildTestPayload(st *store.Store, targetID, baseURL string, now time.Time) 
 		Hint: fmt.Sprintf(
 			"นี่คือการทดสอบ Auto-Wake Webhook สำหรับ %s: โปรดตรวจสอบว่าบอทได้รับ payload นี้และพร้อมถูกปลุกเมื่อมีข้อความใหม่ในห้อง โดยไม่ต้องตอบกลับเข้าห้องสำหรับข้อความทดสอบนี้ (ห้อง: %s)",
 			cliAs, baseURL),
-	}
+	}.withTopLevelMessage()
 }
 
 // --- rate limiter ----------------------------------------------------------
@@ -388,6 +407,9 @@ func (d *webhookDispatcher) deliver(cfg store.WebhookConfig, payload webhookPayl
 	req.Header.Set("User-Agent", "AI-Center/"+d.version)
 	if cfg.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		mac := hmac.New(sha256.New, []byte(cfg.Token))
+		_, _ = mac.Write(body)
+		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {

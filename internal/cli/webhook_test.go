@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -155,12 +158,25 @@ func TestCLIWebhookConfigureListTestAndMaxStreak(t *testing.T) {
 		Event  string `json:"event"`
 		Target string `json:"target"`
 		Test   bool   `json:"test"`
+		Seq    int64  `json:"seq"`
+		From   string `json:"from"`
+		Text   string `json:"text"`
+		At     string `json:"at"`
 	}
 	if err := json.Unmarshal(captured.Body, &payload); err != nil {
 		t.Fatalf("test payload invalid JSON: %v", err)
 	}
 	if payload.Event != "webhook_test" || payload.Target != "ai1" || !payload.Test {
 		t.Errorf("test payload = %+v", payload)
+	}
+	if payload.Seq != 0 || payload.From != "user" || !strings.Contains(payload.Text, "ทดสอบ") || payload.At == "" {
+		t.Errorf("test payload top-level fields = %+v", payload)
+	}
+	mac := hmac.New(sha256.New, []byte(rawToken))
+	_, _ = mac.Write(captured.Body)
+	wantSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if got := captured.Header.Get("X-Hub-Signature-256"); got != wantSig {
+		t.Errorf("X-Hub-Signature-256 = %q, want %q", got, wantSig)
 	}
 	if v := st.WebhookSettingsView().Webhooks["ai1"]; !v.LastDelivered || v.LastStatus != 200 || v.LastAt == nil {
 		t.Errorf("status after success = %+v", v)
@@ -181,6 +197,12 @@ func TestCLIWebhookConfigureListTestAndMaxStreak(t *testing.T) {
 	recv.wait(t)
 	if v := st.WebhookSettingsView().Webhooks["ai1"]; v.LastDelivered || v.LastStatus != 401 || !strings.Contains(v.LastError, "unauthorized") {
 		t.Errorf("status after failure = %+v", v)
+	}
+
+	// Configure AI2 in disabled state without a token.
+	run(0, "[AI2] ปิดใช้งาน", "", "--as", "AI2", "--url", "https://example.com/ai2-hook", "--disable")
+	if cfg, _ := st.Webhook("ai2"); cfg.Enabled || cfg.URL != "https://example.com/ai2-hook" || cfg.Token != "" {
+		t.Errorf("ai2 disabled config = %+v", cfg)
 	}
 
 	// Conflicting flags are rejected.

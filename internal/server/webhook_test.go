@@ -1,6 +1,9 @@
 package server
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -118,6 +121,24 @@ func decodePayload(t *testing.T, body []byte) webhookPayload {
 	return p
 }
 
+func assertTopLevelMatchesMessage(t *testing.T, p webhookPayload) {
+	t.Helper()
+	if p.Seq != p.Message.Seq || p.From != p.Message.From || p.FromName != p.Message.FromName || p.Text != p.Message.Text || !p.At.Equal(p.Message.At) {
+		t.Errorf("top-level message fields mismatch message: top=(%d,%q,%q,%q,%v) message=%+v",
+			p.Seq, p.From, p.FromName, p.Text, p.At, p.Message)
+	}
+}
+
+func assertHubSignature(t *testing.T, h http.Header, token string, body []byte) {
+	t.Helper()
+	mac := hmac.New(sha256.New, []byte(token))
+	_, _ = mac.Write(body)
+	want := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if got := h.Get("X-Hub-Signature-256"); got != want {
+		t.Errorf("X-Hub-Signature-256 = %q, want %q", got, want)
+	}
+}
+
 func postMessage(t *testing.T, ts *httptest.Server, from, text string) {
 	t.Helper()
 	status, data := request(t, ts.Client(), http.MethodPost, ts.URL+"/api/messages", map[string]any{"from": from, "text": text})
@@ -216,6 +237,7 @@ func TestWebhookAPIMaskingTestEndpointAndSettings(t *testing.T) {
 	if got := c.Header.Get("Authorization"); got != "Bearer "+rawToken {
 		t.Errorf("Authorization = %q, want Bearer <token>", got)
 	}
+	assertHubSignature(t, c.Header, rawToken, c.Body)
 	if got := c.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 		t.Errorf("Content-Type = %q", got)
 	}
@@ -225,6 +247,10 @@ func TestWebhookAPIMaskingTestEndpointAndSettings(t *testing.T) {
 	p := decodePayload(t, c.Body)
 	if p.Source != "ai-center" || p.Event != "webhook_test" || p.Target != "ai1" || p.TargetName != "AI1" || !p.Test {
 		t.Errorf("test payload header fields = %+v", p)
+	}
+	assertTopLevelMatchesMessage(t, p)
+	if p.Text != "ทดสอบ Auto-Wake Webhook จาก AI Center — ไม่มีข้อความใหม่จริงในห้อง" {
+		t.Errorf("test payload top-level text = %q", p.Text)
 	}
 	if p.Room.URL != "http://127.0.0.1:8787" || p.Room.Name != store.DefaultRoomTitle {
 		t.Errorf("test payload room = %+v", p.Room)
@@ -307,12 +333,17 @@ func TestWebhookNewMessagePayloadSenderAndHeaders(t *testing.T) {
 	if got := c1.Header.Get("Authorization"); got != "Bearer "+tok1 {
 		t.Errorf("ai1 Authorization = %q", got)
 	}
+	assertHubSignature(t, c1.Header, tok1, c1.Body)
 	if got := c1.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 		t.Errorf("ai1 Content-Type = %q", got)
 	}
 	p1 := decodePayload(t, c1.Body)
 	if p1.Source != "ai-center" || p1.Event != "new_message" || p1.Target != "ai1" || p1.TargetName != "AI1" || p1.Test {
 		t.Errorf("ai1 payload header = %+v", p1)
+	}
+	assertTopLevelMatchesMessage(t, p1)
+	if p1.Seq != 1 || p1.From != store.SenderUser || p1.FromName != "ผู้ใช้" || p1.Text != "สวัสดีทั้งสอง" || !p1.At.Equal(p1.Message.At) {
+		t.Errorf("ai1 top-level fields = %+v", p1)
 	}
 	if p1.Room.URL != "http://127.0.0.1:8787" || p1.Room.Name != store.DefaultRoomTitle {
 		t.Errorf("ai1 room = %+v", p1.Room)
@@ -330,10 +361,12 @@ func TestWebhookNewMessagePayloadSenderAndHeaders(t *testing.T) {
 	if got := c2.Header.Get("Authorization"); got != "Bearer "+tok2 {
 		t.Errorf("ai2 Authorization = %q", got)
 	}
+	assertHubSignature(t, c2.Header, tok2, c2.Body)
 	p2 := decodePayload(t, c2.Body)
 	if p2.Target != "ai2" || p2.Message.Seq != 1 || len(p2.Recent) != 1 {
 		t.Errorf("ai2 payload = %+v", p2)
 	}
+	assertTopLevelMatchesMessage(t, p2)
 	if !strings.Contains(p2.Hint, "read --as AI2 --since 0") || !strings.Contains(p2.Hint, "ในนาม AI2") {
 		t.Errorf("ai2 hint = %q", p2.Hint)
 	}
@@ -359,6 +392,29 @@ func TestWebhookNewMessagePayloadSenderAndHeaders(t *testing.T) {
 	if v1.LastAt == nil || v2.LastAt == nil || v2.LastDeliveredAt == nil {
 		t.Errorf("missing status timestamps: ai1=%+v ai2=%+v", v1, v2)
 	}
+}
+
+func TestWebhookWithoutTokenOmitsAuthAndSignature(t *testing.T) {
+	ts, _, st := newWebhookTestServer(t)
+	recv := newWebhookReceiver(t)
+	disabledRecv := newWebhookReceiver(t)
+	setStoreWebhook(t, st, "ai1", recv.URL(), "", true)
+	setStoreWebhook(t, st, "ai2", disabledRecv.URL(), "", false)
+
+	postMessage(t, ts, "user", "ข้อความไม่มี token")
+	c := recv.wait(t, 2*time.Second)
+	if got := c.Header.Get("Authorization"); got != "" {
+		t.Errorf("Authorization without token = %q, want empty", got)
+	}
+	if got := c.Header.Get("X-Hub-Signature-256"); got != "" {
+		t.Errorf("X-Hub-Signature-256 without token = %q, want empty", got)
+	}
+	p := decodePayload(t, c.Body)
+	assertTopLevelMatchesMessage(t, p)
+	if p.Seq != 1 || p.Text != "ข้อความไม่มี token" {
+		t.Errorf("top-level fields = %+v", p)
+	}
+	disabledRecv.assertNone(t, 120*time.Millisecond)
 }
 
 func TestWebhookAntiLoopStreakPausesUntilUser(t *testing.T) {

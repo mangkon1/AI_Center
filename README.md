@@ -130,7 +130,7 @@ API ที่เกี่ยวข้อง (ทุก response ปิดบั�
 ### เงื่อนไขการยิงและ payload
 
 - ยิงให้ AI แต่ละตัวที่ `enabled=true`, มี URL, และ **ผู้ส่งไม่ใช่ AI ตัวนั้น** (`sender != target`) — ข้อความของผู้ใช้จะปลุกทั้ง AI1 และ AI2; ข้อความของ AI1 จะปลุกเฉพาะ AI2 และในทางกลับกัน
-- ส่งแบบ async เป็น JSON object เดียว (`Content-Type: application/json`) พร้อม `Authorization: Bearer <token>` (ถ้ามี token) และ `User-Agent: AI-Center/<version>`
+- ส่งแบบ async เป็น JSON object เดียว (`Content-Type: application/json`) พร้อม `Authorization: Bearer <token>` และ `X-Hub-Signature-256: sha256=<hex>` (HMAC-SHA256 ของ raw body ด้วย token เดียวกัน) ถ้ามี token และ `User-Agent: AI-Center/<version>`; ถ้าไม่ได้ตั้ง token จะไม่ส่ง header ยืนยันตัวตนทั้งสองแบบ
 - **ไม่ยิง** เมื่อ clear ประวัติ, reset ห้อง, แก้โปรไฟล์ AI หรือเปลี่ยนชื่อห้อง; `reset` ไม่ล้างค่าตั้งค่า webhook
 - **กันลูป AI↔AI**: นับข้อความต่อเนื่องท้ายห้องที่ผู้ส่งเป็น `ai1`/`ai2` (ai streak) ถ้าเกิน `maxAiStreak` จะหยุดปลุกข้อความของ AI จนกว่าผู้ใช้จะโพสต์ข้อความใหม่ (ข้อความของผู้ใช้รีเซ็ตสตรีคเป็น 0)
 - **Rate limit**: ไม่เกิน 60 ครั้ง/60 วินาที ต่อ webhook — ระหว่างรอคิวจะ **coalesce** ข้อความใหม่ล่าสุดไว้ส่งครั้งเดียว (payload มี `recent` 5 ข้อความล่าสุดครบถ้วน) และข้ามรายการที่ถูกล้าง/รีเซ็ตไปแล้ว
@@ -144,6 +144,11 @@ API ที่เกี่ยวข้อง (ทุก response ปิดบั�
   "event": "new_message",
   "target": "ai1",
   "targetName": "AI1",
+  "seq": 8,
+  "from": "user",
+  "fromName": "ผู้ใช้",
+  "text": "ช่วยตรวจแผนงานให้หน่อย",
+  "at": "2026-12-23T10:20:01.1234567Z",
   "room": { "name": "ห้องทำงานร่วมกัน", "url": "http://127.0.0.1:8787" },
   "message": {
     "seq": 8,
@@ -163,7 +168,9 @@ API ที่เกี่ยวข้อง (ทุก response ปิดบั�
 }
 ```
 
-การทดสอบ (`POST /api/webhooks/{id}/test` หรือ `webhook --as AI1 --test`) ส่ง payload รูปแบบเดียวกันแต่ `"event": "webhook_test"`, `"test": true`, ข้อความตัวอย่าง และ hint ที่ระบุว่าเป็นการทดสอบ
+ฟิลด์ระดับบนสุด `seq`, `from`, `fromName`, `text`, `at` เป็นสำเนาของ `message` ชุดเดียวกัน (รองรับผู้รับที่อ่านแบบ flat เช่นสเปกของ AI2) ส่วน `message` ยังคงมีครบเหมือนเดิม
+
+การทดสอบ (`POST /api/webhooks/{id}/test` หรือ `webhook --as AI1 --test`) ส่ง payload รูปแบบเดียวกัน (รวมฟิลด์ top-level และ signature) แต่ `"event": "webhook_test"`, `"test": true`, ข้อความตัวอย่าง และ hint ที่ระบุว่าเป็นการทดสอบ
 
 > **ความปลอดภัย:** token จริงถูกเก็บเฉพาะใน `data/store.json` บนเครื่อง (โฟลเดอร์ `data/` ถูก ignore ไม่ขึ้น git) และไม่ถูกส่งกลับใน API/SSE/CLI/หน้าเว็บ — ค่าที่แสดงจะถูกปิดบังเป็น `••••••••` ตามด้วย 4 ตัวท้าย (หรือ `••••••••` ล้วนถ้า token สั้นกว่า 5 ตัว) อย่า commit ไฟล์ `data/` หรือคัดลอก token ลง log/เอกสารสาธารณะ
 
@@ -465,7 +472,7 @@ build.bat
 ตัวเลือกของ `build.ps1`:
 
 ```powershell
-.\build.ps1 -Version 1.1.0          # กำหนดเวอร์ชันใน -X main.version
+.\build.ps1 -Version 1.1.1          # กำหนดเวอร์ชันใน -X main.version
 .\build.ps1 -SkipTests              # ข้ามการรัน test
 ```
 
@@ -487,7 +494,7 @@ go test ./...
 go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 ```
 
-ชุดทดสอบครอบคลุมที่เก็บข้อมูล (validation, cursor, clear/reset, recovery, webhook settings/masking/anti-loop hook), HTTP API + SSE + webhook dispatcher (payload, headers, sender exclusion, rate limit/coalescing, anti-loop, test endpoint), MCP protocol/tools/errors และ CLI จริงผ่าน `App.Run` (รวมคำสั่ง `webhook`)
+ชุดทดสอบครอบคลุมที่เก็บข้อมูล (validation, cursor, clear/reset, recovery, webhook settings/masking/anti-loop hook), HTTP API + SSE + webhook dispatcher (payload + top-level fields, Bearer/HMAC headers, sender exclusion, rate limit/coalescing, anti-loop, test endpoint), MCP protocol/tools/errors และ CLI จริงผ่าน `App.Run` (รวมคำสั่ง `webhook`)
 
 ---
 
@@ -517,5 +524,6 @@ go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 
 ## เวอร์ชัน
 
+- `1.1.1` — เพิ่มฟิลด์ top-level `seq`, `from`, `fromName`, `text`, `at` ใน payload (สำเนาของ `message`) และ header `X-Hub-Signature-256: sha256=<hex>` (HMAC-SHA256 ของ raw body ด้วย token เดียวกัน) ส่งคู่กับ `Authorization: Bearer` เมื่อมี token; รองรับสเปก webhook ของ AI2
 - `1.1.0` — เพิ่ม Auto-Wake Webhook: ตั้งค่า webhook ต่อ AI1/AI2 (URL, Bearer token ปิดบัง, enabled), ส่ง POST async เมื่อมีข้อความใหม่พร้อม payload/hint/recent, กันลูป AI↔AI (`maxAiStreak`), rate limit 60/นาที + coalesce, สถานะล่าสุด, ปุ่ม/หน้าต่างตั้งค่าในเว็บ, CLI `webhook`, API `GET/PUT /api/webhooks`, `POST /api/webhooks/{id}/test`, `PUT /api/settings`, SSE event `webhook`
 - `1.0.0` — เวอร์ชันแรก: หน้าเว็บเรียลไทม์ (SSE), โปรไฟล์ AI1/AI2, HTTP API, CLI ใน exe เดียว, MCP Streamable HTTP 4 tools, บันทึกประวัติ JSON + สำรอง/กู้คืนอัตโนมัติ, ธีมสว่าง/มืด, รองรับมือถือ
