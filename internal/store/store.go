@@ -128,9 +128,18 @@ type PresenceInfo struct {
 // WebhookConfig is the persisted Auto-Wake configuration and last delivery
 // status for one AI target. Token is never returned by the HTTP API.
 type WebhookConfig struct {
-	URL             string     `json:"url"`
-	Token           string     `json:"token,omitempty"`
-	Enabled         bool       `json:"enabled"`
+	URL     string `json:"url"`
+	Token   string `json:"token,omitempty"`
+	Enabled bool   `json:"enabled"`
+	// Optional universal-webhook options. Empty values mean the original
+	// behaviour (auto auth, standard payload, POST, all messages).
+	AuthMode        string     `json:"authMode,omitempty"`
+	AuthHeader      string     `json:"authHeader,omitempty"`
+	Secret          string     `json:"secret,omitempty"`
+	PayloadFormat   string     `json:"payloadFormat,omitempty"`
+	Trigger         string     `json:"trigger,omitempty"`
+	Method          string     `json:"method,omitempty"`
+	TimeoutSec      int        `json:"timeoutSec,omitempty"`
 	LastStatus      int        `json:"lastStatus,omitempty"`
 	LastAt          *time.Time `json:"lastAt,omitempty"`
 	LastError       string     `json:"lastError,omitempty"`
@@ -156,6 +165,15 @@ type WebhookView struct {
 	LastError       string     `json:"lastError"`
 	LastDelivered   bool       `json:"lastDelivered"`
 	LastDeliveredAt *time.Time `json:"lastDeliveredAt,omitempty"`
+	// Effective options (never empty) plus masked secret for clients.
+	AuthMode      string `json:"authMode"`
+	AuthHeader    string `json:"authHeader,omitempty"`
+	Secret        string `json:"secret"`
+	HasSecret     bool   `json:"hasSecret"`
+	PayloadFormat string `json:"payloadFormat"`
+	Trigger       string `json:"trigger"`
+	Method        string `json:"method"`
+	TimeoutSec    int    `json:"timeoutSec"`
 }
 
 // WebhookSettingsView is the public snapshot returned by GET /api/webhooks.
@@ -167,10 +185,18 @@ type WebhookSettingsView struct {
 // WebhookPatch updates one target webhook. Nil fields stay unchanged; an empty
 // or masked token keeps the existing token unless ClearToken is true.
 type WebhookPatch struct {
-	URL        *string `json:"url"`
-	Token      *string `json:"token"`
-	Enabled    *bool   `json:"enabled"`
-	ClearToken bool    `json:"clearToken,omitempty"`
+	URL           *string `json:"url"`
+	Token         *string `json:"token"`
+	Enabled       *bool   `json:"enabled"`
+	ClearToken    bool    `json:"clearToken,omitempty"`
+	AuthMode      *string `json:"authMode,omitempty"`
+	AuthHeader    *string `json:"authHeader,omitempty"`
+	Secret        *string `json:"secret,omitempty"`
+	ClearSecret   bool    `json:"clearSecret,omitempty"`
+	PayloadFormat *string `json:"payloadFormat,omitempty"`
+	Trigger       *string `json:"trigger,omitempty"`
+	Method        *string `json:"method,omitempty"`
+	TimeoutSec    *int    `json:"timeoutSec,omitempty"`
 }
 
 // WebhookResult records the outcome of one delivery attempt.
@@ -879,6 +905,14 @@ func (s *Store) webhookViewLocked(id string) WebhookView {
 		LastError:       cfg.LastError,
 		LastDelivered:   cfg.LastDelivered,
 		LastDeliveredAt: cfg.LastDeliveredAt,
+		AuthMode:        cfg.EffectiveAuthMode(),
+		AuthHeader:      strings.TrimSpace(cfg.AuthHeader),
+		Secret:          maskToken(cfg.Secret),
+		HasSecret:       strings.TrimSpace(cfg.Secret) != "",
+		PayloadFormat:   cfg.EffectivePayloadFormat(),
+		Trigger:         cfg.EffectiveTrigger(),
+		Method:          cfg.EffectiveMethod(),
+		TimeoutSec:      cfg.TimeoutSec,
 	}
 }
 
@@ -945,10 +979,13 @@ func (s *Store) UpdateWebhook(rawID string, patch WebhookPatch) (WebhookView, er
 	if patch.Enabled != nil {
 		next.Enabled = *patch.Enabled
 	}
+	if err := applyWebhookOptionsPatch(&next, cur, patch); err != nil {
+		return WebhookView{}, err
+	}
 	if next.Enabled && next.URL == "" {
 		return WebhookView{}, newError("webhook_url_required", "ต้องตั้งค่า URL ของ webhook ก่อนเปิดใช้งาน")
 	}
-	if next.URL != cur.URL || next.Token != cur.Token {
+	if webhookDeliveryConfigChanged(cur, next) {
 		next.LastStatus = 0
 		next.LastAt = nil
 		next.LastError = ""

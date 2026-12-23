@@ -111,6 +111,32 @@
 - ช่อง **ลบ token ที่เก็บไว้** ใช้ล้าง token; ถ้าเว้น token ว่างหรือส่งค่าที่ปิดบังกลับมา ระบบจะคง token เดิมไว้
 - ปุ่ม **บันทึก** และ **ทดสอบ** — ปุ่มทดสอบจะส่ง payload `event: "webhook_test"` ไปยัง URL จริง และแสดง HTTP status/ข้อความตอบกลับล่าสุด; ต้องบันทึกค่าก่อนทดสอบถ้ามีการแก้ไขค้างอยู่
 - ตั้ง **จำนวนข้อความ AI ต่อเนื่องสูงสุด (`maxAiStreak`)** ค่าเริ่มต้น `6` (ปรับได้ `0–50`) เพื่อกันลูป AI↔AI
+- **Preset แพลตฟอร์ม** และ **ตั้งค่าขั้นสูง** ของแต่ละ AI: เลือกวิธียืนยันตัวตน (`authMode`), รูปแบบ payload, เงื่อนไขการปลุก, HTTP method และ timeout
+- การ์ดจะเตือนเมื่อมี URL แต่ยังไม่เปิดใช้งาน หรือเมื่อโหมดที่เลือกต้องใช้ Token แต่ยังไม่ได้ตั้งค่า; ผลทดสอบแสดง HTTP status และข้อความตอบกลับจากปลายทาง
+
+### วิธียืนยันตัวตน (`authMode`)
+
+| `authMode` | Header ที่ส่ง | เหมาะกับ |
+|---|---|---|
+| `auto` (ค่าเริ่มต้น/ค่าเดิม) | `Authorization: Bearer <token>` + `X-Hub-Signature-256: sha256=<hex>` (HMAC-SHA256 ของ body) | ค่าตั้งเดิมของ AI1, Qoder, Grok Bot / Cursor Automation |
+| `bearer` | `Authorization: Bearer <token>` | OpenClaw, endpoint ที่รับ Bearer อย่างเดียว |
+| `hmac_sha256` | `X-Hub-Signature-256: sha256=<hex>` เซ็นด้วย `secret` (ถ้าไม่มีใช้ token) | ผู้รับแบบ GitHub webhook |
+| `standard_webhooks` | `webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>` (รองรับ secret แบบ `whsec_...`) | ผู้รับตามสเปก Standard Webhooks |
+| `custom_header` | `<authHeader>: <token>` (ค่าเริ่มต้น `X-API-Key`; ส่งค่าตามที่กรอก) | n8n Header Auth, API key header |
+| `none` | ไม่ส่ง header ยืนยันตัวตน | webhook ภายในเครื่อง / n8n, Make, Zapier แบบเปิด |
+
+ในโหมด `auto` และ `bearer` ถ้า Token ถูกวางมาพร้อม `Authorization:` หรือ `Bearer ` นำหน้า ระบบจะตัดออกให้ก่อนส่ง จึงไม่เกิด `Bearer Bearer ...` (ค่าที่เก็บไว้ไม่ถูกแก้)
+
+ตัวเลือกอื่นต่อ AI: `payloadFormat` = `standard` (JSON เดิม) หรือ `compatible` (เพิ่ม `content` และ `summary` สำหรับ Slack/Discord/n8n), `trigger` = `all` หรือ `mention` (ปลุกเฉพาะเมื่อข้อความเรียกชื่อ AI ตัวนั้น), `method` = `POST`/`PUT`, `timeoutSec` = 1–120 (0 = 12 วินาที), `secret` (ปิดบังเหมือน token)
+
+ตัวอย่าง CLI:
+
+```powershell
+.\AI_Center.exe webhook --as AI2 --auth auto --token "<KEY>" --enable
+.\AI_Center.exe webhook --as AI2 --auth custom_header --auth-header X-API-Key --token "<KEY>"
+.\AI_Center.exe webhook --as AI1 --trigger mention --timeout 20
+```
+
 - การ์ดแต่ละใบแสดงสถานะล่าสุด: HTTP status, สำเร็จ/ไม่สำเร็จ, เวลาส่งล่าสุด, เวลาที่ส่งสำเร็จล่าสุด และข้อผิดพลาด (อัปเดตเรียลไทม์ผ่าน SSE event `webhook`)
 
 ### ตั้งค่าผ่าน CLI / API

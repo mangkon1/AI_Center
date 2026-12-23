@@ -3,10 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -295,6 +291,12 @@ func (d *webhookDispatcher) Enqueue(msg store.Message, aiStreak int) {
 		if err != nil || !cfg.Enabled || strings.TrimSpace(cfg.URL) == "" {
 			continue
 		}
+		if cfg.EffectiveTrigger() == store.TriggerMention {
+			agent, _ := d.st.Agent(target)
+			if !messageMentionsTarget(msg.Text, target, agent.Name) {
+				continue
+			}
+		}
 		d.mu.Lock()
 		if d.closed {
 			d.mu.Unlock()
@@ -392,12 +394,12 @@ func (d *webhookDispatcher) sendNewMessage(target string, msg store.Message) {
 
 func (d *webhookDispatcher) deliver(cfg store.WebhookConfig, payload webhookPayload) store.WebhookResult {
 	result := store.WebhookResult{At: d.now().UTC()}
-	body, err := json.Marshal(payload)
+	body, err := marshalWebhookPayload(cfg, payload)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
-	req, err := http.NewRequestWithContext(d.ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(d.ctx, cfg.EffectiveMethod(), cfg.URL, bytes.NewReader(body))
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -405,13 +407,12 @@ func (d *webhookDispatcher) deliver(cfg store.WebhookConfig, payload webhookPayl
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "AI-Center/"+d.version)
-	if cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
-		mac := hmac.New(sha256.New, []byte(cfg.Token))
-		_, _ = mac.Write(body)
-		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	applyWebhookAuth(req.Header, cfg, body, result.At)
+	client := d.client
+	if cfg.TimeoutSec > 0 {
+		client = &http.Client{Timeout: time.Duration(cfg.TimeoutSec) * time.Second}
 	}
-	resp, err := d.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			result.Error = "ยกเลิกการส่งเนื่องจากเซิร์ฟเวอร์กำลังปิด"

@@ -1136,6 +1136,99 @@
 
   /* ------------------------------------------------------------ webhook modal */
 
+  var WEBHOOK_PRESETS = {
+    auto: { authMode: 'auto' },
+    grok: { authMode: 'auto' },
+    bearer: { authMode: 'bearer' },
+    hmac: { authMode: 'hmac_sha256' },
+    standard: { authMode: 'standard_webhooks' },
+    apikey: { authMode: 'custom_header', authHeader: 'X-API-Key' },
+    none: { authMode: 'none' }
+  };
+
+  function webhookAuthModeOf(cfg) {
+    return (cfg && cfg.authMode) || 'auto';
+  }
+
+  function setSelectValue(el, value) {
+    if (!el) return;
+    var found = false;
+    for (var i = 0; i < el.options.length; i++) {
+      if (el.options[i].value === value) { found = true; break; }
+    }
+    el.value = found ? value : el.options[0].value;
+  }
+
+  function syncWebhookAuthFields(id) {
+    var modeEl = $('webhookAuthMode_' + id);
+    var mode = modeEl ? modeEl.value : 'auto';
+    var headerField = $('webhookAuthHeaderField_' + id);
+    if (headerField) headerField.hidden = mode !== 'custom_header';
+    var secretField = $('webhookSecretField_' + id);
+    var secretClear = $('webhookClearSecretLabel_' + id);
+    var usesSecret = mode === 'hmac_sha256' || mode === 'standard_webhooks';
+    if (secretField) secretField.hidden = !usesSecret && !(webhookConfig(id).hasSecret);
+    if (secretClear) secretClear.hidden = !usesSecret && !(webhookConfig(id).hasSecret);
+    renderWebhookWarning(id);
+  }
+
+  function renderWebhookWarning(id) {
+    var el = $('webhookWarning_' + id);
+    if (!el) return;
+    var cfg = webhookConfig(id);
+    var urlInput = $('webhookUrl_' + id);
+    var url = urlInput ? (urlInput.value || '').trim() : (cfg.url || '');
+    var enabledEl = $('webhookEnabled_' + id);
+    var enabled = enabledEl ? enabledEl.checked : !!cfg.enabled;
+    var modeEl = $('webhookAuthMode_' + id);
+    var mode = (state.webhookDirty[id] && modeEl) ? modeEl.value : webhookAuthModeOf(cfg);
+    var tokenInput = $('webhookToken_' + id);
+    var typedToken = tokenInput ? (tokenInput.value || '').trim() : '';
+    var clearEl = $('webhookClearToken_' + id);
+    var hasToken = !!cfg.hasToken && !(clearEl && clearEl.checked);
+    if (typedToken) hasToken = true;
+    var secretInput = $('webhookSecret_' + id);
+    var clearSecret = $('webhookClearSecret_' + id);
+    var hasSecret = !!cfg.hasSecret && !(clearSecret && clearSecret.checked);
+    if (secretInput && (secretInput.value || '').trim()) hasSecret = true;
+    var warns = [];
+    if (url && !enabled) {
+      warns.push('มี URL แล้วแต่ยังไม่ได้เปิดใช้งาน — เปิดสวิตช์ "เปิดใช้งาน" เพื่อให้ ' + id.toUpperCase() + ' ถูกปลุกอัตโนมัติ');
+    }
+    if (url && mode !== 'none') {
+      if (mode === 'hmac_sha256' || mode === 'standard_webhooks') {
+        if (!hasToken && !hasSecret) warns.push('โหมดนี้ต้องใช้ Token หรือ Secret สำหรับเซ็นคำขอ แต่ยังไม่ได้ตั้งค่า');
+      } else if (!hasToken) {
+        warns.push('ยังไม่ได้ตั้งค่า Token — ปลายทางที่ต้องยืนยันตัวตน (เช่น Grok Bot / Cursor, Qoder) จะตอบ 401/403 · ถ้าปลายทางไม่ต้องยืนยันตัวตนให้เลือก "ไม่ส่งข้อมูลยืนยันตัวตน"');
+      }
+    }
+    if (typedToken && /^(authorization\s*:|bearer\s)/i.test(typedToken) && mode !== 'custom_header') {
+      warns.push('พบ "Authorization:" หรือ "Bearer " นำหน้าใน Token — ระบบจะตัดออกให้อัตโนมัติตอนส่ง');
+    }
+    el.textContent = warns.join(' · ');
+    el.hidden = warns.length === 0;
+  }
+
+  function fillWebhookOptions(id) {
+    var cfg = webhookConfig(id);
+    setSelectValue($('webhookAuthMode_' + id), webhookAuthModeOf(cfg));
+    var header = $('webhookAuthHeader_' + id);
+    if (header) header.value = cfg.authHeader || '';
+    var secret = $('webhookSecret_' + id);
+    if (secret) secret.value = '';
+    var clearSecret = $('webhookClearSecret_' + id);
+    if (clearSecret) clearSecret.checked = false;
+    setSelectValue($('webhookPayload_' + id), cfg.payloadFormat || 'standard');
+    setSelectValue($('webhookTrigger_' + id), cfg.trigger || 'all');
+    setSelectValue($('webhookMethod_' + id), cfg.method || 'POST');
+    var timeout = $('webhookTimeout_' + id);
+    if (timeout) timeout.value = String(cfg.timeoutSec || 0);
+    var preset = $('webhookPreset_' + id);
+    if (preset) preset.value = '';
+    syncWebhookAuthFields(id);
+  }
+
+
   function webhookConfig(id) {
     return (state.webhooks && state.webhooks[id]) || {};
   }
@@ -1219,6 +1312,28 @@
       if (urlInput && !state.webhookDirty[id] && document.activeElement !== urlInput) {
         urlInput.value = cfg.url || '';
       }
+      var secretHelp = $('webhookSecretHelp_' + id);
+      if (secretHelp) {
+        secretHelp.textContent = cfg.hasSecret
+          ? ('บันทึก secret ไว้แล้ว: ' + (cfg.secret || '••••••••') + ' — เว้นว่าง = ใช้ค่าเดิม')
+          : 'ยังไม่ได้ตั้งค่า secret — จะใช้ Token ในการเซ็น';
+      }
+      var clearSecret = $('webhookClearSecret_' + id);
+      if (clearSecret) {
+        clearSecret.disabled = !cfg.hasSecret;
+        if (!cfg.hasSecret) clearSecret.checked = false;
+      }
+      if (!state.webhookDirty[id]) {
+        setSelectValue($('webhookAuthMode_' + id), webhookAuthModeOf(cfg));
+        var headerEl = $('webhookAuthHeader_' + id);
+        if (headerEl && document.activeElement !== headerEl) headerEl.value = cfg.authHeader || '';
+        setSelectValue($('webhookPayload_' + id), cfg.payloadFormat || 'standard');
+        setSelectValue($('webhookTrigger_' + id), cfg.trigger || 'all');
+        setSelectValue($('webhookMethod_' + id), cfg.method || 'POST');
+        var timeoutEl = $('webhookTimeout_' + id);
+        if (timeoutEl && document.activeElement !== timeoutEl) timeoutEl.value = String(cfg.timeoutSec || 0);
+      }
+      syncWebhookAuthFields(id);
       renderWebhookStatus(id);
     });
 
@@ -1239,6 +1354,7 @@
     if (urlInput) urlInput.value = cfg.url || '';
     if (tokenInput) tokenInput.value = '';
     if (clear) clear.checked = false;
+    fillWebhookOptions(id);
     showError($('webhookError_' + id), '');
     setBtnBusy(document.querySelector('[data-webhook-save="' + id + '"]'), false, '', 'บันทึก ' + id.toUpperCase());
     setBtnBusy(document.querySelector('[data-webhook-test="' + id + '"]'), false, '', 'ทดสอบ ' + id.toUpperCase());
@@ -1305,6 +1421,31 @@
     var payload = { url: url };
     if (clear && clear.checked) payload.clearToken = true;
     else if (token) payload.token = token;
+    var modeEl = $('webhookAuthMode_' + id);
+    if (modeEl) payload.authMode = modeEl.value || 'auto';
+    var headerEl = $('webhookAuthHeader_' + id);
+    if (headerEl) payload.authHeader = (headerEl.value || '').trim();
+    var secretEl = $('webhookSecret_' + id);
+    var clearSecretEl = $('webhookClearSecret_' + id);
+    if (clearSecretEl && clearSecretEl.checked) payload.clearSecret = true;
+    else if (secretEl && (secretEl.value || '').trim()) payload.secret = (secretEl.value || '').trim();
+    var payloadEl = $('webhookPayload_' + id);
+    if (payloadEl) payload.payloadFormat = payloadEl.value || 'standard';
+    var triggerEl = $('webhookTrigger_' + id);
+    if (triggerEl) payload.trigger = triggerEl.value || 'all';
+    var methodEl = $('webhookMethod_' + id);
+    if (methodEl) payload.method = methodEl.value || 'POST';
+    var timeoutEl = $('webhookTimeout_' + id);
+    if (timeoutEl) {
+      var tRaw = (timeoutEl.value || '').trim();
+      var tNum = tRaw === '' ? 0 : Number(tRaw);
+      if (!isFinite(tNum) || Math.floor(tNum) !== tNum || tNum < 0 || tNum > 120) {
+        showError(errEl, 'Timeout ต้องเป็นจำนวนเต็ม 0–120 วินาที (0 = ค่าเริ่มต้น 12)');
+        timeoutEl.focus();
+        return;
+      }
+      payload.timeoutSec = tNum;
+    }
     showError(errEl, '');
     var btn = document.querySelector('[data-webhook-save="' + id + '"]');
     setBtnBusy(btn, true, 'กำลังบันทึก...', 'บันทึก ' + upper);
@@ -1353,12 +1494,29 @@
     api('/api/webhooks/' + id + '/test', { method: 'POST', timeout: 30000 }).then(function (data) {
       if (data) applyWebhookSettings(data);
       var res = (data && data.result) || {};
+      var statusEl = $('webhookStatus_' + id);
       if (res.ok) {
         toast('ทดสอบ webhook ' + upper + ' สำเร็จ (HTTP ' + res.status + ')', 'success');
       } else {
         var detail = res.error || 'ไม่ทราบสาเหตุ';
-        showError(errEl, 'ทดสอบไม่สำเร็จ: ' + detail);
+        var hint = '';
+        if (res.status === 401 || res.status === 403) {
+          hint = ' — ปลายทางปฏิเสธการยืนยันตัวตน: ตรวจ Token/Secret และวิธียืนยันตัวตนให้ตรงกับแพลตฟอร์ม';
+        } else if (res.status === 404) {
+          hint = ' — ไม่พบ URL ปลายทาง: ตรวจ Webhook URL';
+        } else if (res.status === 405) {
+          hint = ' — ปลายทางไม่รับ HTTP method นี้: ลองเปลี่ยนเป็น POST/PUT';
+        } else if (!res.status) {
+          hint = ' — เชื่อมต่อปลายทางไม่ได้ (DNS/เครือข่าย/timeout)';
+        }
+        showError(errEl, 'ทดสอบไม่สำเร็จ' + (res.status ? ' (HTTP ' + res.status + ')' : '') + ': ' + detail + hint);
         toast('ทดสอบ webhook ' + upper + ' ไม่สำเร็จ: ' + (res.status ? ('HTTP ' + res.status) : detail), 'error');
+      }
+      if (statusEl && res.body && !res.ok) {
+        var bodyEl = document.createElement('div');
+        bodyEl.className = 'webhook-status-sub';
+        bodyEl.textContent = 'ปลายทางตอบกลับ: ' + String(res.body).slice(0, 500);
+        statusEl.appendChild(bodyEl);
       }
       renderWebhookState();
     }, function (err) {
@@ -1682,14 +1840,47 @@
       }
       var testBtn = document.querySelector('[data-webhook-test="' + id + '"]');
       if (testBtn) testBtn.addEventListener('click', function () { testWebhook(id); });
-      ['webhookUrl_' + id, 'webhookToken_' + id].forEach(function (inputId) {
+      ['webhookUrl_' + id, 'webhookToken_' + id, 'webhookAuthHeader_' + id, 'webhookSecret_' + id, 'webhookTimeout_' + id].forEach(function (inputId) {
         var field = $(inputId);
         if (!field) return;
         field.addEventListener('input', function () {
           state.webhookDirty[id] = true;
           if (!$('webhookError_' + id).hidden) showError($('webhookError_' + id), '');
+          renderWebhookWarning(id);
         });
       });
+      ['webhookAuthMode_' + id, 'webhookPayload_' + id, 'webhookTrigger_' + id, 'webhookMethod_' + id].forEach(function (selId) {
+        var sel = $(selId);
+        if (!sel) return;
+        sel.addEventListener('change', function () {
+          state.webhookDirty[id] = true;
+          if (!$('webhookError_' + id).hidden) showError($('webhookError_' + id), '');
+          syncWebhookAuthFields(id);
+        });
+      });
+      var preset = $('webhookPreset_' + id);
+      if (preset) {
+        preset.addEventListener('change', function () {
+          var p = WEBHOOK_PRESETS[preset.value];
+          if (!p) return;
+          var modeEl = $('webhookAuthMode_' + id);
+          if (modeEl) modeEl.value = p.authMode;
+          var headerEl = $('webhookAuthHeader_' + id);
+          if (headerEl && p.authHeader && !(headerEl.value || '').trim()) headerEl.value = p.authHeader;
+          state.webhookDirty[id] = true;
+          if (!$('webhookError_' + id).hidden) showError($('webhookError_' + id), '');
+          syncWebhookAuthFields(id);
+        });
+      }
+      var clearSecretL = $('webhookClearSecret_' + id);
+      if (clearSecretL) {
+        clearSecretL.addEventListener('change', function () {
+          state.webhookDirty[id] = true;
+          renderWebhookWarning(id);
+        });
+      }
+      var enabledL = $('webhookEnabled_' + id);
+      if (enabledL) enabledL.addEventListener('change', function () { renderWebhookWarning(id); });
       var clear = $('webhookClearToken_' + id);
       if (clear) {
         clear.addEventListener('change', function () {

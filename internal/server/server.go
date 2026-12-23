@@ -549,29 +549,47 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateWebhooks(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Target      string                        `json:"target"`
-		URL         *string                       `json:"url"`
-		Token       *string                       `json:"token"`
-		Enabled     *bool                         `json:"enabled"`
-		ClearToken  bool                          `json:"clearToken"`
-		MaxAIStreak *int                          `json:"maxAiStreak"`
-		Webhooks    map[string]store.WebhookPatch `json:"webhooks"`
+		Target        string                        `json:"target"`
+		URL           *string                       `json:"url"`
+		Token         *string                       `json:"token"`
+		Enabled       *bool                         `json:"enabled"`
+		ClearToken    bool                          `json:"clearToken"`
+		AuthMode      *string                       `json:"authMode"`
+		AuthHeader    *string                       `json:"authHeader"`
+		Secret        *string                       `json:"secret"`
+		ClearSecret   bool                          `json:"clearSecret"`
+		PayloadFormat *string                       `json:"payloadFormat"`
+		Trigger       *string                       `json:"trigger"`
+		Method        *string                       `json:"method"`
+		TimeoutSec    *int                          `json:"timeoutSec"`
+		MaxAIStreak   *int                          `json:"maxAiStreak"`
+		Webhooks      map[string]store.WebhookPatch `json:"webhooks"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	changed := false
-	if body.Target != "" || body.URL != nil || body.Token != nil || body.Enabled != nil || body.ClearToken {
+	hasOptions := body.AuthMode != nil || body.AuthHeader != nil || body.Secret != nil || body.ClearSecret ||
+		body.PayloadFormat != nil || body.Trigger != nil || body.Method != nil || body.TimeoutSec != nil
+	if body.Target != "" || body.URL != nil || body.Token != nil || body.Enabled != nil || body.ClearToken || hasOptions {
 		if strings.TrimSpace(body.Target) == "" {
 			writeError(w, http.StatusBadRequest, "ต้องระบุ target (ai1 หรือ ai2)")
 			return
 		}
 		patch := store.WebhookPatch{
-			URL:        body.URL,
-			Token:      body.Token,
-			Enabled:    body.Enabled,
-			ClearToken: body.ClearToken,
+			URL:           body.URL,
+			Token:         body.Token,
+			Enabled:       body.Enabled,
+			ClearToken:    body.ClearToken,
+			AuthMode:      body.AuthMode,
+			AuthHeader:    body.AuthHeader,
+			Secret:        body.Secret,
+			ClearSecret:   body.ClearSecret,
+			PayloadFormat: body.PayloadFormat,
+			Trigger:       body.Trigger,
+			Method:        body.Method,
+			TimeoutSec:    body.TimeoutSec,
 		}
 		if _, err := s.cfg.Store.UpdateWebhook(body.Target, patch); err != nil {
 			writeStoreError(w, err)

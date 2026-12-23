@@ -1161,6 +1161,24 @@ func printWebhookSnapshot(w io.Writer, snap webhookSnapshot) {
 		} else {
 			fmt.Fprintln(w, "  Token         : (ไม่ได้ตั้งค่า)")
 		}
+		authLine := v.AuthMode
+		if authLine == "" {
+			authLine = "auto"
+		}
+		if v.AuthMode == "custom_header" {
+			h := v.AuthHeader
+			if h == "" {
+				h = store.DefaultCustomAuthHeader
+			}
+			authLine += " (" + h + ")"
+		}
+		fmt.Fprintf(w, "  Auth          : %s\n", authLine)
+		if v.HasSecret {
+			fmt.Fprintf(w, "  Secret        : %s\n", v.Secret)
+		}
+		if (v.PayloadFormat != "" && v.PayloadFormat != "standard") || (v.Trigger != "" && v.Trigger != "all") || (v.Method != "" && v.Method != "POST") || v.TimeoutSec > 0 {
+			fmt.Fprintf(w, "  ตัวเลือก       : payload=%s trigger=%s method=%s timeout=%ds\n", v.PayloadFormat, v.Trigger, v.Method, v.TimeoutSec)
+		}
 		if v.LastAt == nil {
 			fmt.Fprintln(w, "  ส่งล่าสุด      : ยังไม่เคยส่ง")
 			continue
@@ -1198,6 +1216,14 @@ func (a *App) runWebhook(args []string) int {
 	disable := fs.Bool("disable", false, "ปิดใช้งาน webhook")
 	clearToken := fs.Bool("clear-token", false, "ลบ token ที่เก็บไว้")
 	test := fs.Bool("test", false, "ส่ง payload ทดสอบไปยัง webhook ของ AI ที่ระบุใน --as")
+	authMode := fs.String("auth", "", "วิธียืนยันตัวตน: auto (เดิม: Bearer + HMAC), bearer, hmac_sha256, standard_webhooks, custom_header, none")
+	authHeader := fs.String("auth-header", "", "ชื่อ header สำหรับ custom_header (ค่าเริ่มต้น X-API-Key)")
+	secret := fs.String("secret", "", "Secret สำหรับเซ็น HMAC / Standard Webhooks (จะไม่ถูกแสดงกลับ)")
+	clearSecret := fs.Bool("clear-secret", false, "ลบ secret ที่เก็บไว้")
+	payloadFormat := fs.String("payload", "", "รูปแบบ payload: standard (เดิม) หรือ compatible (เพิ่ม content/summary)")
+	trigger := fs.String("trigger", "", "เงื่อนไขปลุก: all (ทุกข้อความ) หรือ mention (เฉพาะเมื่อถูกเรียกชื่อ)")
+	method := fs.String("method", "", "HTTP method: POST (ค่าเริ่มต้น) หรือ PUT")
+	timeoutSec := fs.Int("timeout", 0, "timeout ต่อครั้งเป็นวินาที 1-120 (0 = ค่าเริ่มต้น 12)")
 	maxStreak := fs.Int("max-ai-streak", 0, "จำนวนข้อความ AI ต่อเนื่องสูงสุดก่อนหยุดปลุกอัตโนมัติ (0-50)")
 	serverFlag := ""
 	addServerFlag(fs, &serverFlag, false)
@@ -1263,7 +1289,9 @@ func (a *App) runWebhook(args []string) int {
 		fmt.Fprintln(a.Err, "ผิดพลาด: เลือกใช้ --enable หรือ --disable อย่างใดอย่างหนึ่งเท่านั้น")
 		return 2
 	}
-	hasTargetPatch := set["url"] || set["token"] || set["enable"] || set["disable"] || set["clear-token"]
+	hasTargetPatch := set["url"] || set["token"] || set["enable"] || set["disable"] || set["clear-token"] ||
+		set["auth"] || set["auth-header"] || set["secret"] || set["clear-secret"] || set["payload"] ||
+		set["trigger"] || set["method"] || set["timeout"]
 	maxSet := set["max-ai-streak"]
 	if maxSet && (*maxStreak < 0 || *maxStreak > store.MaxAIStreakLimit) {
 		fmt.Fprintf(a.Err, "ผิดพลาด: --max-ai-streak ต้องอยู่ระหว่าง 0 ถึง %d\n", store.MaxAIStreakLimit)
@@ -1350,6 +1378,30 @@ func (a *App) runWebhook(args []string) int {
 	}
 	if maxSet {
 		body["maxAiStreak"] = *maxStreak
+	}
+	if set["auth"] {
+		body["authMode"] = *authMode
+	}
+	if set["auth-header"] {
+		body["authHeader"] = *authHeader
+	}
+	if set["secret"] {
+		body["secret"] = *secret
+	}
+	if *clearSecret {
+		body["clearSecret"] = true
+	}
+	if set["payload"] {
+		body["payloadFormat"] = *payloadFormat
+	}
+	if set["trigger"] {
+		body["trigger"] = *trigger
+	}
+	if set["method"] {
+		body["method"] = *method
+	}
+	if set["timeout"] {
+		body["timeoutSec"] = *timeoutSec
 	}
 	raw, err := client.do(http.MethodPut, "/api/webhooks", nil, body, nil)
 	if err != nil {

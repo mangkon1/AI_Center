@@ -376,7 +376,7 @@
             <h3>ทำงานอย่างไร</h3>
             <ul class="webhook-points">
               <li>ยิงเมื่อมีข้อความใหม่จากทุกช่องทาง (UI, REST, CLI, MCP) ไปยัง AI ที่เปิดใช้งานและไม่ใช่ผู้ส่งข้อความนั้น</li>
-              <li>ส่ง <code>Authorization: Bearer &lt;token&gt;</code> และ <code>Content-Type: application/json</code> พร้อมข้อความใหม่, seq, ผู้ส่ง, 5 ข้อความล่าสุด และ hint ให้กลับมาตอบ</li>
+              <li>ค่าเริ่มต้น (อัตโนมัติ) ส่ง <code>Authorization: Bearer &lt;token&gt;</code> + <code>X-Hub-Signature-256</code> และ <code>Content-Type: application/json</code> พร้อมข้อความใหม่, seq, ผู้ส่ง, 5 ข้อความล่าสุด และ hint ให้กลับมาตอบ · เลือกวิธียืนยันตัวตนให้ตรงกับแพลตฟอร์ม AI ปลายทางได้ (Grok Bot / Cursor, Qoder, n8n, Zapier/Make ฯลฯ)</li>
               <li>จำกัด 60 ครั้ง/นาที ต่อ webhook — ข้อความที่มาถี่จะถูกรวมเป็นรายการเดียวที่ใหม่ที่สุด</li>
               <li>ไม่ยิงตอนล้างประวัติ รีเซ็ต หรืออัปเดตโปรไฟล์ · token ถูกปิดบังเมื่ออ่านกลับ</li>
             </ul>
@@ -422,14 +422,82 @@
                 <span class="field-label">Webhook URL</span>
                 <input id="webhookUrl_ai1" type="url" data-webhook-url="ai1" autocomplete="off" spellcheck="false" placeholder="https://example.com/webhook/...">
               </label>
+                            <label class="field">
+                <span class="field-label">Preset แพลตฟอร์ม <small>เลือกแล้วระบบตั้งค่ายืนยันตัวตนให้อัตโนมัติ</small></span>
+                <select id="webhookPreset_ai1" data-webhook-preset="ai1">
+                  <option value="">— เลือก preset หรือปรับเองด้านล่าง —</option>
+                  <option value="auto">ค่าเริ่มต้น / Qoder (Bearer + ลายเซ็น HMAC แบบเดิม)</option>
+                  <option value="grok">Grok Bot / Cursor Automation (Bearer + HMAC)</option>
+                  <option value="bearer">Bearer Token ทั่วไป (OpenClaw, custom HTTP)</option>
+                  <option value="hmac">HMAC SHA-256 เท่านั้น (X-Hub-Signature-256 แบบ GitHub)</option>
+                  <option value="standard">Standard Webhooks (webhook-signature)</option>
+                  <option value="apikey">Custom Header / API Key (n8n Header Auth, X-API-Key)</option>
+                  <option value="none">ไม่ต้องยืนยันตัวตน (n8n / Make / Zapier แบบเปิด)</option>
+                </select>
+              </label>
               <label class="field">
-                <span class="field-label">Bearer Token <small>ไม่แสดงค่าเต็ม</small></span>
+                <span class="field-label">Token / Key <small>ไม่แสดงค่าเต็ม</small></span>
                 <input id="webhookToken_ai1" type="password" data-webhook-token="ai1" autocomplete="new-password" spellcheck="false" placeholder="เว้นว่างไว้หากไม่ต้องการเปลี่ยน token">
                 <span class="field-help" id="webhookTokenHelp_ai1">ยังไม่ได้ตั้งค่า token</span>
               </label>
-              <label class="webhook-clear-token">
+                            <details class="webhook-advanced" id="webhookAdvanced_ai1">
+                <summary>ตั้งค่าขั้นสูง (วิธียืนยันตัวตน, payload, เงื่อนไขปลุก)</summary>
+                <div class="webhook-advanced-grid">
+                  <label class="field">
+                    <span class="field-label">วิธียืนยันตัวตน</span>
+                    <select id="webhookAuthMode_ai1" data-webhook-auth="ai1">
+                      <option value="auto">อัตโนมัติ / แบบเดิม — Bearer + X-Hub-Signature-256</option>
+                      <option value="bearer">Bearer — Authorization: Bearer &lt;token&gt;</option>
+                      <option value="hmac_sha256">HMAC SHA-256 — X-Hub-Signature-256</option>
+                      <option value="standard_webhooks">Standard Webhooks — webhook-id / timestamp / signature</option>
+                      <option value="custom_header">Custom Header — ส่ง token ใน header ที่กำหนด</option>
+                      <option value="none">ไม่ส่งข้อมูลยืนยันตัวตน</option>
+                    </select>
+                  </label>
+                  <label class="field" id="webhookAuthHeaderField_ai1" hidden>
+                    <span class="field-label">ชื่อ Header</span>
+                    <input id="webhookAuthHeader_ai1" type="text" data-webhook-auth-header="ai1" autocomplete="off" spellcheck="false" placeholder="X-API-Key">
+                  </label>
+                  <label class="field" id="webhookSecretField_ai1">
+                    <span class="field-label">Secret สำหรับเซ็น <small>ไม่บังคับ · ไม่แสดงค่าเต็ม</small></span>
+                    <input id="webhookSecret_ai1" type="password" data-webhook-secret="ai1" autocomplete="new-password" spellcheck="false" placeholder="เว้นว่าง = ใช้ Token เซ็น">
+                    <span class="field-help" id="webhookSecretHelp_ai1">ยังไม่ได้ตั้งค่า secret</span>
+                  </label>
+                  <label class="webhook-clear-token" id="webhookClearSecretLabel_ai1">
+                    <input type="checkbox" id="webhookClearSecret_ai1" data-webhook-clear-secret="ai1">
+                    <span>ลบ secret ที่เก็บไว้</span>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">รูปแบบ Payload</span>
+                    <select id="webhookPayload_ai1" data-webhook-payload="ai1">
+                      <option value="standard">มาตรฐาน AI Center (แบบเดิม)</option>
+                      <option value="compatible">เข้ากันได้ทั่วไป — เพิ่ม content/summary (Slack, Discord, n8n)</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">เงื่อนไขการปลุก</span>
+                    <select id="webhookTrigger_ai1" data-webhook-trigger="ai1">
+                      <option value="all">ทุกข้อความที่ไม่ได้ส่งโดย AI1</option>
+                      <option value="mention">เฉพาะเมื่อข้อความเรียกชื่อ AI1</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">HTTP Method</span>
+                    <select id="webhookMethod_ai1" data-webhook-method="ai1">
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Timeout (วินาที) <small>0 = 12</small></span>
+                    <input id="webhookTimeout_ai1" type="number" min="0" max="120" step="1" data-webhook-timeout="ai1" inputmode="numeric" value="0">
+                  </label>
+                </div>
+              </details>
+              <div class="webhook-warning" id="webhookWarning_ai1" role="status" hidden></div>
+<label class="webhook-clear-token">
                 <input type="checkbox" id="webhookClearToken_ai1" data-webhook-clear-token="ai1">
-                <span>ลบ token ที่เก็บไว้ (ส่งแบบไม่มี Authorization)</span>
+                <span>ลบ token ที่เก็บไว้</span>
               </label>
               <div class="form-error" id="webhookError_ai1" role="alert" hidden></div>
               <div class="webhook-actions">
@@ -466,14 +534,82 @@
                 <span class="field-label">Webhook URL</span>
                 <input id="webhookUrl_ai2" type="url" data-webhook-url="ai2" autocomplete="off" spellcheck="false" placeholder="https://example.com/webhook/...">
               </label>
+                            <label class="field">
+                <span class="field-label">Preset แพลตฟอร์ม <small>เลือกแล้วระบบตั้งค่ายืนยันตัวตนให้อัตโนมัติ</small></span>
+                <select id="webhookPreset_ai2" data-webhook-preset="ai2">
+                  <option value="">— เลือก preset หรือปรับเองด้านล่าง —</option>
+                  <option value="auto">ค่าเริ่มต้น / Qoder (Bearer + ลายเซ็น HMAC แบบเดิม)</option>
+                  <option value="grok">Grok Bot / Cursor Automation (Bearer + HMAC)</option>
+                  <option value="bearer">Bearer Token ทั่วไป (OpenClaw, custom HTTP)</option>
+                  <option value="hmac">HMAC SHA-256 เท่านั้น (X-Hub-Signature-256 แบบ GitHub)</option>
+                  <option value="standard">Standard Webhooks (webhook-signature)</option>
+                  <option value="apikey">Custom Header / API Key (n8n Header Auth, X-API-Key)</option>
+                  <option value="none">ไม่ต้องยืนยันตัวตน (n8n / Make / Zapier แบบเปิด)</option>
+                </select>
+              </label>
               <label class="field">
-                <span class="field-label">Bearer Token <small>ไม่แสดงค่าเต็ม</small></span>
+                <span class="field-label">Token / Key <small>ไม่แสดงค่าเต็ม</small></span>
                 <input id="webhookToken_ai2" type="password" data-webhook-token="ai2" autocomplete="new-password" spellcheck="false" placeholder="เว้นว่างไว้หากไม่ต้องการเปลี่ยน token">
                 <span class="field-help" id="webhookTokenHelp_ai2">ยังไม่ได้ตั้งค่า token</span>
               </label>
-              <label class="webhook-clear-token">
+                            <details class="webhook-advanced" id="webhookAdvanced_ai2">
+                <summary>ตั้งค่าขั้นสูง (วิธียืนยันตัวตน, payload, เงื่อนไขปลุก)</summary>
+                <div class="webhook-advanced-grid">
+                  <label class="field">
+                    <span class="field-label">วิธียืนยันตัวตน</span>
+                    <select id="webhookAuthMode_ai2" data-webhook-auth="ai2">
+                      <option value="auto">อัตโนมัติ / แบบเดิม — Bearer + X-Hub-Signature-256</option>
+                      <option value="bearer">Bearer — Authorization: Bearer &lt;token&gt;</option>
+                      <option value="hmac_sha256">HMAC SHA-256 — X-Hub-Signature-256</option>
+                      <option value="standard_webhooks">Standard Webhooks — webhook-id / timestamp / signature</option>
+                      <option value="custom_header">Custom Header — ส่ง token ใน header ที่กำหนด</option>
+                      <option value="none">ไม่ส่งข้อมูลยืนยันตัวตน</option>
+                    </select>
+                  </label>
+                  <label class="field" id="webhookAuthHeaderField_ai2" hidden>
+                    <span class="field-label">ชื่อ Header</span>
+                    <input id="webhookAuthHeader_ai2" type="text" data-webhook-auth-header="ai2" autocomplete="off" spellcheck="false" placeholder="X-API-Key">
+                  </label>
+                  <label class="field" id="webhookSecretField_ai2">
+                    <span class="field-label">Secret สำหรับเซ็น <small>ไม่บังคับ · ไม่แสดงค่าเต็ม</small></span>
+                    <input id="webhookSecret_ai2" type="password" data-webhook-secret="ai2" autocomplete="new-password" spellcheck="false" placeholder="เว้นว่าง = ใช้ Token เซ็น">
+                    <span class="field-help" id="webhookSecretHelp_ai2">ยังไม่ได้ตั้งค่า secret</span>
+                  </label>
+                  <label class="webhook-clear-token" id="webhookClearSecretLabel_ai2">
+                    <input type="checkbox" id="webhookClearSecret_ai2" data-webhook-clear-secret="ai2">
+                    <span>ลบ secret ที่เก็บไว้</span>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">รูปแบบ Payload</span>
+                    <select id="webhookPayload_ai2" data-webhook-payload="ai2">
+                      <option value="standard">มาตรฐาน AI Center (แบบเดิม)</option>
+                      <option value="compatible">เข้ากันได้ทั่วไป — เพิ่ม content/summary (Slack, Discord, n8n)</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">เงื่อนไขการปลุก</span>
+                    <select id="webhookTrigger_ai2" data-webhook-trigger="ai2">
+                      <option value="all">ทุกข้อความที่ไม่ได้ส่งโดย AI2</option>
+                      <option value="mention">เฉพาะเมื่อข้อความเรียกชื่อ AI2</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">HTTP Method</span>
+                    <select id="webhookMethod_ai2" data-webhook-method="ai2">
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Timeout (วินาที) <small>0 = 12</small></span>
+                    <input id="webhookTimeout_ai2" type="number" min="0" max="120" step="1" data-webhook-timeout="ai2" inputmode="numeric" value="0">
+                  </label>
+                </div>
+              </details>
+              <div class="webhook-warning" id="webhookWarning_ai2" role="status" hidden></div>
+<label class="webhook-clear-token">
                 <input type="checkbox" id="webhookClearToken_ai2" data-webhook-clear-token="ai2">
-                <span>ลบ token ที่เก็บไว้ (ส่งแบบไม่มี Authorization)</span>
+                <span>ลบ token ที่เก็บไว้</span>
               </label>
               <div class="form-error" id="webhookError_ai2" role="alert" hidden></div>
               <div class="webhook-actions">
