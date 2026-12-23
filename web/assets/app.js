@@ -23,6 +23,13 @@
       maxRoomTitleRunes: 60
     },
     onlineWindowS: 120,
+    webhooks: { ai1: null, ai2: null },
+    maxAiStreak: 6,
+    maxAiStreakLimit: 50,
+    defaultMaxAiStreak: 6,
+    webhookRateLimit: 60,
+    webhookDirty: { ai1: false, ai2: false },
+    maxAiStreakDirty: false,
     sender: 'user',
     loaded: false,
     connecting: true,
@@ -397,6 +404,10 @@
         el.textContent = role || 'ยังไม่ได้กำหนดบทบาท';
         el.title = role || '';
       });
+      document.querySelectorAll('[data-webhook-name="' + id + '"]').forEach(function (el) {
+        el.textContent = name;
+        el.title = name;
+      });
     });
     var briefName = $('briefAgentName');
     if (briefName) briefName.textContent = agentName(state.openConnectAgent);
@@ -722,7 +733,18 @@
       });
     }
     if (typeof data.onlineWindowS === 'number') state.onlineWindowS = data.onlineWindowS;
+    if (data.webhooks && typeof data.webhooks === 'object') {
+      state.webhooks = {
+        ai1: data.webhooks.ai1 || null,
+        ai2: data.webhooks.ai2 || null
+      };
+    }
+    if (typeof data.maxAiStreak === 'number') state.maxAiStreak = data.maxAiStreak;
+    if (typeof data.maxAiStreakLimit === 'number' && data.maxAiStreakLimit > 0) state.maxAiStreakLimit = data.maxAiStreakLimit;
+    if (typeof data.defaultMaxAiStreak === 'number') state.defaultMaxAiStreak = data.defaultMaxAiStreak;
+    if (typeof data.webhookRateLimitPerMinute === 'number') state.webhookRateLimit = data.webhookRateLimitPerMinute;
     state.loaded = true;
+    renderWebhookState();
   }
 
   function renderAll(options) {
@@ -848,6 +870,11 @@
         state.latestSeq = data.latestSeq;
       }
       requestResync();
+    });
+
+    es.addEventListener('webhook', function (e) {
+      var data = safeParse(e.data);
+      if (data) applyWebhookSettings(data);
     });
 
     es.addEventListener('presence', function (e) {
@@ -1077,6 +1104,267 @@
     loadBrief(state.openConnectAgent);
   }
 
+  /* ------------------------------------------------------------ webhook modal */
+
+  function webhookConfig(id) {
+    return (state.webhooks && state.webhooks[id]) || {};
+  }
+
+  function renderWebhookStatus(id) {
+    var el = $('webhookStatus_' + id);
+    if (!el) return;
+    var cfg = webhookConfig(id);
+    el.textContent = '';
+    el.classList.remove('is-idle', 'is-ok', 'is-fail');
+    if (!cfg.lastAt) {
+      el.classList.add('is-idle');
+      el.textContent = 'ยังไม่เคยส่ง';
+      return;
+    }
+    var delivered = !!cfg.lastDelivered;
+    el.classList.add(delivered ? 'is-ok' : 'is-fail');
+    var row = document.createElement('div');
+    row.className = 'webhook-status-main';
+    var pill = document.createElement('span');
+    pill.className = 'webhook-status-pill ' + (delivered ? 'is-ok' : 'is-fail');
+    var statusText = cfg.lastStatus ? ('HTTP ' + cfg.lastStatus) : 'ไม่มีการตอบกลับ';
+    pill.textContent = statusText + (delivered ? ' • สำเร็จ' : ' • ไม่สำเร็จ');
+    row.appendChild(pill);
+    var time = document.createElement('span');
+    time.className = 'webhook-status-time';
+    time.textContent = fmtDateTime(cfg.lastAt);
+    row.appendChild(time);
+    el.appendChild(row);
+    if (delivered && cfg.lastDeliveredAt) {
+      var okAt = document.createElement('div');
+      okAt.className = 'webhook-status-sub';
+      okAt.textContent = 'ส่งสำเร็จล่าสุด: ' + fmtDateTime(cfg.lastDeliveredAt);
+      el.appendChild(okAt);
+    }
+    if (!delivered && cfg.lastError) {
+      var err = document.createElement('div');
+      err.className = 'webhook-status-error';
+      err.textContent = cfg.lastError;
+      el.appendChild(err);
+    }
+  }
+
+  function renderWebhookState() {
+    var maxInput = $('maxAiStreakInput');
+    if (maxInput && !state.maxAiStreakDirty && document.activeElement !== maxInput) {
+      maxInput.value = String(state.maxAiStreak);
+    }
+    var maxHint = $('maxAiStreakHint');
+    if (maxHint) {
+      maxHint.textContent = '(0–' + state.maxAiStreakLimit + ', ค่าเริ่มต้น ' + state.defaultMaxAiStreak + ')';
+    }
+
+    var anyEnabled = false;
+    var enabledNames = [];
+    ['ai1', 'ai2'].forEach(function (id) {
+      var cfg = webhookConfig(id);
+      if (cfg.enabled) {
+        anyEnabled = true;
+        enabledNames.push(id.toUpperCase());
+      }
+      var badge = $('webhookBadge_' + id);
+      if (badge) {
+        badge.textContent = cfg.enabled ? 'เปิดใช้งาน' : 'ปิดใช้งาน';
+        badge.classList.toggle('is-on', !!cfg.enabled);
+      }
+      var toggle = $('webhookEnabled_' + id);
+      if (toggle) toggle.checked = !!cfg.enabled;
+      var tokenHelp = $('webhookTokenHelp_' + id);
+      if (tokenHelp) {
+        tokenHelp.textContent = cfg.hasToken
+          ? ('บันทึก token ไว้แล้ว: ' + (cfg.token || '••••••••') + ' — เว้นช่องว่างหากไม่ต้องการเปลี่ยน')
+          : 'ยังไม่ได้ตั้งค่า token';
+      }
+      var clear = $('webhookClearToken_' + id);
+      if (clear) {
+        clear.disabled = !cfg.hasToken;
+        if (!cfg.hasToken) clear.checked = false;
+      }
+      var urlInput = $('webhookUrl_' + id);
+      if (urlInput && !state.webhookDirty[id] && document.activeElement !== urlInput) {
+        urlInput.value = cfg.url || '';
+      }
+      renderWebhookStatus(id);
+    });
+
+    var topBtn = $('webhookBtn');
+    if (topBtn) {
+      topBtn.classList.toggle('is-on', anyEnabled);
+      topBtn.title = enabledNames.length
+        ? 'การเชื่อมต่ออัตโนมัติ / Webhook — เปิดอยู่: ' + enabledNames.join(', ')
+        : 'การเชื่อมต่ออัตโนมัติ / Webhook (Auto-Wake)';
+    }
+  }
+
+  function fillWebhookForm(id) {
+    var cfg = webhookConfig(id);
+    var urlInput = $('webhookUrl_' + id);
+    var tokenInput = $('webhookToken_' + id);
+    var clear = $('webhookClearToken_' + id);
+    if (urlInput) urlInput.value = cfg.url || '';
+    if (tokenInput) tokenInput.value = '';
+    if (clear) clear.checked = false;
+    showError($('webhookError_' + id), '');
+    setBtnBusy(document.querySelector('[data-webhook-save="' + id + '"]'), false, '', 'บันทึก ' + id.toUpperCase());
+    setBtnBusy(document.querySelector('[data-webhook-test="' + id + '"]'), false, '', 'ทดสอบ ' + id.toUpperCase());
+    state.webhookDirty[id] = false;
+  }
+
+  function applyWebhookSettings(data) {
+    if (!data) return;
+    if (data.webhooks && typeof data.webhooks === 'object') {
+      state.webhooks = {
+        ai1: data.webhooks.ai1 || null,
+        ai2: data.webhooks.ai2 || null
+      };
+    }
+    if (typeof data.maxAiStreak === 'number') state.maxAiStreak = data.maxAiStreak;
+    if (typeof data.maxAiStreakLimit === 'number' && data.maxAiStreakLimit > 0) state.maxAiStreakLimit = data.maxAiStreakLimit;
+    if (typeof data.defaultMaxAiStreak === 'number') state.defaultMaxAiStreak = data.defaultMaxAiStreak;
+    if (typeof data.rateLimitPerMinute === 'number' && data.rateLimitPerMinute > 0) state.webhookRateLimit = data.rateLimitPerMinute;
+    renderWebhookState();
+  }
+
+  function openWebhookModal() {
+    var modal = $('webhookModal');
+    if (!modal) return;
+    ['ai1', 'ai2'].forEach(fillWebhookForm);
+    var maxInput = $('maxAiStreakInput');
+    if (maxInput) maxInput.value = String(state.maxAiStreak);
+    state.maxAiStreakDirty = false;
+    showError($('maxAiStreakError'), '');
+    setBtnBusy($('maxAiStreakSaveBtn'), false, '', 'บันทึก');
+    renderWebhookState();
+    if (!modal.open) modal.showModal();
+    api('/api/webhooks', { timeout: 8000 }).then(function (data) {
+      if (!data) return;
+      applyWebhookSettings(data);
+      ['ai1', 'ai2'].forEach(function (id) {
+        if (state.webhookDirty[id]) return;
+        var urlInput = $('webhookUrl_' + id);
+        if (urlInput && document.activeElement !== urlInput) {
+          urlInput.value = webhookConfig(id).url || '';
+        }
+      });
+      if (!state.maxAiStreakDirty) {
+        var input = $('maxAiStreakInput');
+        if (input && document.activeElement !== input) input.value = String(state.maxAiStreak);
+      }
+    }, function () { /* initial state already rendered; SSE/resync will update */ });
+  }
+
+  function saveWebhookConfig(id) {
+    var cfg = webhookConfig(id);
+    var urlInput = $('webhookUrl_' + id);
+    var tokenInput = $('webhookToken_' + id);
+    var clear = $('webhookClearToken_' + id);
+    var errEl = $('webhookError_' + id);
+    var upper = id.toUpperCase();
+    var url = (urlInput.value || '').trim();
+    var token = (tokenInput.value || '').trim();
+    if (!url && cfg.enabled) {
+      showError(errEl, 'กรุณากรอก Webhook URL หรือปิดใช้งานก่อนบันทึก');
+      urlInput.focus();
+      return;
+    }
+    var payload = { url: url };
+    if (clear && clear.checked) payload.clearToken = true;
+    else if (token) payload.token = token;
+    showError(errEl, '');
+    var btn = document.querySelector('[data-webhook-save="' + id + '"]');
+    setBtnBusy(btn, true, 'กำลังบันทึก...', 'บันทึก ' + upper);
+    api('/api/webhooks/' + id, { method: 'PUT', body: payload, timeout: 20000 }).then(function (data) {
+      applyWebhookSettings(data);
+      fillWebhookForm(id);
+      var urlEl = $('webhookUrl_' + id);
+      if (urlEl) urlEl.value = webhookConfig(id).url || '';
+      renderWebhookState();
+      toast('บันทึก webhook ' + upper + ' แล้ว', 'success');
+    }, function (err) {
+      showError(errEl, err.message || 'บันทึก webhook ไม่สำเร็จ');
+    }).finally(function () {
+      setBtnBusy(btn, false, '', 'บันทึก ' + upper);
+    });
+  }
+
+  function toggleWebhookEnabled(id, enabled) {
+    var toggle = $('webhookEnabled_' + id);
+    var errEl = $('webhookError_' + id);
+    var upper = id.toUpperCase();
+    showError(errEl, '');
+    if (toggle) toggle.disabled = true;
+    api('/api/webhooks/' + id, { method: 'PUT', body: { enabled: !!enabled }, timeout: 15000 }).then(function (data) {
+      applyWebhookSettings(data);
+      toast((enabled ? 'เปิด' : 'ปิด') + ' Auto-Wake ' + upper + ' แล้ว', 'success');
+    }, function (err) {
+      showError(errEl, err.message || 'เปลี่ยนสถานะไม่สำเร็จ');
+      toast(err.message || 'เปลี่ยนสถานะ Auto-Wake ไม่สำเร็จ', 'error');
+      renderWebhookState();
+    }).finally(function () {
+      if (toggle) toggle.disabled = false;
+    });
+  }
+
+  function testWebhook(id) {
+    var btn = document.querySelector('[data-webhook-test="' + id + '"]');
+    var errEl = $('webhookError_' + id);
+    var upper = id.toUpperCase();
+    if (state.webhookDirty[id]) {
+      showError(errEl, 'มีค่าที่ยังไม่บันทึก — กรุณากดบันทึกก่อนทดสอบ');
+      return;
+    }
+    showError(errEl, '');
+    setBtnBusy(btn, true, 'กำลังทดสอบ...', 'ทดสอบ ' + upper);
+    api('/api/webhooks/' + id + '/test', { method: 'POST', timeout: 30000 }).then(function (data) {
+      if (data) applyWebhookSettings(data);
+      var res = (data && data.result) || {};
+      if (res.ok) {
+        toast('ทดสอบ webhook ' + upper + ' สำเร็จ (HTTP ' + res.status + ')', 'success');
+      } else {
+        var detail = res.error || 'ไม่ทราบสาเหตุ';
+        showError(errEl, 'ทดสอบไม่สำเร็จ: ' + detail);
+        toast('ทดสอบ webhook ' + upper + ' ไม่สำเร็จ: ' + (res.status ? ('HTTP ' + res.status) : detail), 'error');
+      }
+      renderWebhookState();
+    }, function (err) {
+      showError(errEl, err.message || 'ทดสอบ webhook ไม่สำเร็จ');
+      toast(err.message || 'ทดสอบ webhook ไม่สำเร็จ', 'error');
+    }).finally(function () {
+      setBtnBusy(btn, false, '', 'ทดสอบ ' + upper);
+    });
+  }
+
+  function saveMaxAiStreak() {
+    var input = $('maxAiStreakInput');
+    var errEl = $('maxAiStreakError');
+    var raw = (input.value || '').trim();
+    var n = Number(raw);
+    var limit = state.maxAiStreakLimit || 50;
+    if (raw === '' || !isFinite(n) || Math.floor(n) !== n || n < 0 || n > limit) {
+      showError(errEl, 'กรุณากรอกจำนวนเต็มระหว่าง 0 ถึง ' + limit);
+      input.focus();
+      return;
+    }
+    showError(errEl, '');
+    var btn = $('maxAiStreakSaveBtn');
+    setBtnBusy(btn, true, 'กำลังบันทึก...', 'บันทึก');
+    api('/api/settings', { method: 'PUT', body: { maxAiStreak: n }, timeout: 15000 }).then(function (data) {
+      state.maxAiStreakDirty = false;
+      if (data) applyWebhookSettings(data);
+      if (input) input.value = String(state.maxAiStreak);
+      toast('บันทึก maxAiStreak = ' + state.maxAiStreak + ' แล้ว', 'success');
+    }, function (err) {
+      showError(errEl, err.message || 'บันทึก maxAiStreak ไม่สำเร็จ');
+    }).finally(function () {
+      setBtnBusy(btn, false, '', 'บันทึก');
+    });
+  }
+
   /* ------------------------------------------------------------ profile modal */
 
   function setBtnBusy(btn, busy, busyText, idleText) {
@@ -1291,6 +1579,7 @@
     });
 
     $('connectBtn').addEventListener('click', function () { openConnect(); });
+    $('webhookBtn').addEventListener('click', openWebhookModal);
     $('guideConnectBtn').addEventListener('click', function () { openConnect(); });
     $('roomTitleBtn').addEventListener('click', openRoomModal);
     $('newMsgBtn').addEventListener('click', function () { scrollTimelineToBottom(true); });
@@ -1336,6 +1625,48 @@
       if (!$('roomError').hidden) showError($('roomError'), '');
     });
     $('confirmActionBtn').addEventListener('click', runConfirm);
+
+    /* webhook modal */
+    $('maxAiStreakForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      saveMaxAiStreak();
+    });
+    $('maxAiStreakInput').addEventListener('input', function () {
+      state.maxAiStreakDirty = true;
+      if (!$('maxAiStreakError').hidden) showError($('maxAiStreakError'), '');
+    });
+    ['ai1', 'ai2'].forEach(function (id) {
+      var form = document.querySelector('[data-webhook-form="' + id + '"]');
+      if (form) {
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          saveWebhookConfig(id);
+        });
+      }
+      var toggle = $('webhookEnabled_' + id);
+      if (toggle) {
+        toggle.addEventListener('change', function () {
+          toggleWebhookEnabled(id, toggle.checked);
+        });
+      }
+      var testBtn = document.querySelector('[data-webhook-test="' + id + '"]');
+      if (testBtn) testBtn.addEventListener('click', function () { testWebhook(id); });
+      ['webhookUrl_' + id, 'webhookToken_' + id].forEach(function (inputId) {
+        var field = $(inputId);
+        if (!field) return;
+        field.addEventListener('input', function () {
+          state.webhookDirty[id] = true;
+          if (!$('webhookError_' + id).hidden) showError($('webhookError_' + id), '');
+        });
+      });
+      var clear = $('webhookClearToken_' + id);
+      if (clear) {
+        clear.addEventListener('change', function () {
+          state.webhookDirty[id] = true;
+          if (!$('webhookError_' + id).hidden) showError($('webhookError_' + id), '');
+        });
+      }
+    });
 
     /* connect modal */
     $('copyBriefBtn').addEventListener('click', function () {
@@ -1405,7 +1736,8 @@
       if (target) {
         var action = target.getAttribute('data-menu-action');
         closeMenu();
-        openConfirm(action === 'reset' ? 'reset' : 'clear');
+        if (action === 'webhook') openWebhookModal();
+        else openConfirm(action === 'reset' ? 'reset' : 'clear');
         return;
       }
       target = e.target.closest('[data-retry-load]');

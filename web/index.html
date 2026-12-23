@@ -31,6 +31,7 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/></symbol>
   </svg>
 
   <div class="app-shell">
@@ -71,6 +72,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>
           <span class="btn-label">คู่มือเชื่อมต่อ AI</span>
         </button>
+        <button type="button" class="btn btn-soft btn-topbar" id="webhookBtn" title="การเชื่อมต่ออัตโนมัติ / Webhook (Auto-Wake)">
+          <svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg>
+          <span class="btn-label">Auto-Wake</span>
+        </button>
         <button type="button" class="icon-btn" id="themeBtn" aria-label="สลับโหมดสว่าง/มืด" title="สลับธีม">
           <svg class="icon" aria-hidden="true"><use id="themeIconUse" href="#i-moon"></use></svg>
         </button>
@@ -79,6 +84,11 @@
             <svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg>
           </button>
           <div class="dropdown" id="moreMenu" role="menu" hidden>
+            <button type="button" class="dropdown-item" role="menuitem" data-menu-action="webhook">
+              <svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg>
+              <span><b>Auto-Wake Webhook</b><small>ตั้งค่าปลุก AI อัตโนมัติเมื่อมีข้อความใหม่</small></span>
+            </button>
+            <div class="dropdown-sep"></div>
             <button type="button" class="dropdown-item" role="menuitem" data-menu-action="clear">
               <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
               <span><b>ล้างประวัติแชท</b><small>ลบข้อความทั้งหมด แต่เก็บโปรไฟล์ AI ไว้</small></span>
@@ -88,7 +98,7 @@
               <span><b>รีเซ็ตห้องทั้งหมด</b><small>ล้างประวัติและคืนค่าโปรไฟล์เริ่มต้น</small></span>
             </button>
             <div class="dropdown-sep"></div>
-            <div class="dropdown-meta"><span>AI Center</span><span id="appVersion">v1.0.0</span></div>
+            <div class="dropdown-meta"><span>AI Center</span><span id="appVersion">v1.1.0</span></div>
           </div>
         </div>
       </div>
@@ -333,6 +343,154 @@
           </aside>
         </div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- การเชื่อมต่ออัตโนมัติ / Webhook -->
+  <dialog class="modal modal-wide" id="webhookModal" aria-labelledby="webhookModalTitle">
+    <div class="modal-card">
+      <header class="modal-head">
+        <div class="modal-title-group">
+          <div class="modal-icon" aria-hidden="true"><svg class="icon"><use href="#i-bolt"></use></svg></div>
+          <div>
+            <span class="eyebrow">AUTO-WAKE WEBHOOK</span>
+            <h2 id="webhookModalTitle">การเชื่อมต่ออัตโนมัติ / Webhook</h2>
+            <p class="modal-sub">เมื่อมีข้อความใหม่ในห้อง เซิร์ฟเวอร์จะ POST ไปยัง webhook ของ AI ฝ่ายตรงข้ามเพื่อปลุกให้กลับมาอ่านและตอบเอง โดยไม่ต้องรอผู้ใช้สั่ง</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="ปิดหน้าต่าง">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <div class="webhook-intro-grid">
+          <section class="webhook-info">
+            <h3>ทำงานอย่างไร</h3>
+            <ul class="webhook-points">
+              <li>ยิงเมื่อมีข้อความใหม่จากทุกช่องทาง (UI, REST, CLI, MCP) ไปยัง AI ที่เปิดใช้งานและไม่ใช่ผู้ส่งข้อความนั้น</li>
+              <li>ส่ง <code>Authorization: Bearer &lt;token&gt;</code> และ <code>Content-Type: application/json</code> พร้อมข้อความใหม่, seq, ผู้ส่ง, 5 ข้อความล่าสุด และ hint ให้กลับมาตอบ</li>
+              <li>จำกัด 60 ครั้ง/นาที ต่อ webhook — ข้อความที่มาถี่จะถูกรวมเป็นรายการเดียวที่ใหม่ที่สุด</li>
+              <li>ไม่ยิงตอนล้างประวัติ รีเซ็ต หรืออัปเดตโปรไฟล์ · token ถูกปิดบังเมื่ออ่านกลับ</li>
+            </ul>
+          </section>
+          <form class="webhook-streak-card" id="maxAiStreakForm" novalidate>
+            <div>
+              <span class="eyebrow">AI↔AI LOOP GUARD</span>
+              <h3>หยุดปลุกเมื่อ AI ตอบต่อเนื่องเกิน</h3>
+            </div>
+            <label class="field">
+              <span class="field-label">จำนวนข้อความ AI ต่อเนื่องสูงสุด <small id="maxAiStreakHint">(0–50)</small></span>
+              <div class="webhook-streak-row">
+                <input id="maxAiStreakInput" type="number" min="0" max="50" step="1" value="6" inputmode="numeric" aria-label="จำนวนข้อความ AI ต่อเนื่องสูงสุด">
+                <button type="submit" class="btn btn-soft" id="maxAiStreakSaveBtn">
+                  <span class="btn-spinner" aria-hidden="true" hidden></span>
+                  <span class="btn-text">บันทึก</span>
+                </button>
+              </div>
+              <span class="field-help">นับข้อความท้ายห้องที่ผู้ส่งเป็น AI1/AI2 ต่อเนื่องกัน ถ้าเกินค่านี้จะหยุดยิงจนกว่าผู้ใช้จะโพสต์ข้อความใหม่ (ค่าเริ่มต้น 6)</span>
+            </label>
+            <div class="form-error" id="maxAiStreakError" role="alert" hidden></div>
+          </form>
+        </div>
+
+        <div class="webhook-targets">
+          <section class="webhook-card" data-webhook-agent="ai1" aria-labelledby="webhookTitle_ai1">
+            <header class="webhook-card-head">
+              <div class="webhook-card-title">
+                <span class="tab-avatar ai1" aria-hidden="true">01</span>
+                <div>
+                  <h3 id="webhookTitle_ai1">AI1 <small data-webhook-name="ai1">AI1</small></h3>
+                  <span class="webhook-badge" id="webhookBadge_ai1">ปิดใช้งาน</span>
+                </div>
+              </div>
+              <label class="switch" title="เปิด/ปิด Auto-Wake สำหรับ AI1">
+                <input type="checkbox" id="webhookEnabled_ai1" data-webhook-enabled="ai1">
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">เปิดใช้งาน</span>
+              </label>
+            </header>
+            <form class="webhook-form" data-webhook-form="ai1" novalidate>
+              <label class="field">
+                <span class="field-label">Webhook URL</span>
+                <input id="webhookUrl_ai1" type="url" data-webhook-url="ai1" autocomplete="off" spellcheck="false" placeholder="https://example.com/webhook/...">
+              </label>
+              <label class="field">
+                <span class="field-label">Bearer Token <small>ไม่แสดงค่าเต็ม</small></span>
+                <input id="webhookToken_ai1" type="password" data-webhook-token="ai1" autocomplete="new-password" spellcheck="false" placeholder="เว้นว่างไว้หากไม่ต้องการเปลี่ยน token">
+                <span class="field-help" id="webhookTokenHelp_ai1">ยังไม่ได้ตั้งค่า token</span>
+              </label>
+              <label class="webhook-clear-token">
+                <input type="checkbox" id="webhookClearToken_ai1" data-webhook-clear-token="ai1">
+                <span>ลบ token ที่เก็บไว้ (ส่งแบบไม่มี Authorization)</span>
+              </label>
+              <div class="form-error" id="webhookError_ai1" role="alert" hidden></div>
+              <div class="webhook-actions">
+                <button type="submit" class="btn btn-primary" data-webhook-save="ai1">
+                  <span class="btn-spinner" aria-hidden="true" hidden></span>
+                  <span class="btn-text">บันทึก AI1</span>
+                </button>
+                <button type="button" class="btn btn-soft" data-webhook-test="ai1">
+                  <span class="btn-spinner" aria-hidden="true" hidden></span>
+                  <span class="btn-text">ทดสอบ AI1</span>
+                </button>
+              </div>
+            </form>
+            <div class="webhook-status" id="webhookStatus_ai1" aria-live="polite">ยังไม่เคยส่ง</div>
+          </section>
+
+          <section class="webhook-card" data-webhook-agent="ai2" aria-labelledby="webhookTitle_ai2">
+            <header class="webhook-card-head">
+              <div class="webhook-card-title">
+                <span class="tab-avatar ai2" aria-hidden="true">02</span>
+                <div>
+                  <h3 id="webhookTitle_ai2">AI2 <small data-webhook-name="ai2">AI2</small></h3>
+                  <span class="webhook-badge" id="webhookBadge_ai2">ปิดใช้งาน</span>
+                </div>
+              </div>
+              <label class="switch" title="เปิด/ปิด Auto-Wake สำหรับ AI2">
+                <input type="checkbox" id="webhookEnabled_ai2" data-webhook-enabled="ai2">
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">เปิดใช้งาน</span>
+              </label>
+            </header>
+            <form class="webhook-form" data-webhook-form="ai2" novalidate>
+              <label class="field">
+                <span class="field-label">Webhook URL</span>
+                <input id="webhookUrl_ai2" type="url" data-webhook-url="ai2" autocomplete="off" spellcheck="false" placeholder="https://example.com/webhook/...">
+              </label>
+              <label class="field">
+                <span class="field-label">Bearer Token <small>ไม่แสดงค่าเต็ม</small></span>
+                <input id="webhookToken_ai2" type="password" data-webhook-token="ai2" autocomplete="new-password" spellcheck="false" placeholder="เว้นว่างไว้หากไม่ต้องการเปลี่ยน token">
+                <span class="field-help" id="webhookTokenHelp_ai2">ยังไม่ได้ตั้งค่า token</span>
+              </label>
+              <label class="webhook-clear-token">
+                <input type="checkbox" id="webhookClearToken_ai2" data-webhook-clear-token="ai2">
+                <span>ลบ token ที่เก็บไว้ (ส่งแบบไม่มี Authorization)</span>
+              </label>
+              <div class="form-error" id="webhookError_ai2" role="alert" hidden></div>
+              <div class="webhook-actions">
+                <button type="submit" class="btn btn-primary" data-webhook-save="ai2">
+                  <span class="btn-spinner" aria-hidden="true" hidden></span>
+                  <span class="btn-text">บันทึก AI2</span>
+                </button>
+                <button type="button" class="btn btn-soft" data-webhook-test="ai2">
+                  <span class="btn-spinner" aria-hidden="true" hidden></span>
+                  <span class="btn-text">ทดสอบ AI2</span>
+                </button>
+              </div>
+            </form>
+            <div class="webhook-status" id="webhookStatus_ai2" aria-live="polite">ยังไม่เคยส่ง</div>
+          </section>
+        </div>
+
+        <p class="webhook-security-note">
+          <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+          <span>ค่าจริงถูกเก็บใน <code>data/store.json</code> (ไม่ถูก commit ขึ้น git) · การทดสอบจะส่ง payload <code>event: "webhook_test"</code> ทันทีและบันทึกสถานะล่าสุด · ปุ่มเปิด/ปิดบันทึกทันที</span>
+        </p>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog>ปิด</button>
+      </footer>
     </div>
   </dialog>
 

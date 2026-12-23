@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,10 +29,11 @@ type Config struct {
 
 // Server holds the HTTP handlers and dependencies.
 type Server struct {
-	cfg     Config
-	started time.Time
-	mux     *http.ServeMux
-	mcp     *mcp.Handler
+	cfg      Config
+	started  time.Time
+	mux      *http.ServeMux
+	mcp      *mcp.Handler
+	webhooks *webhookDispatcher
 }
 
 // New constructs a Server and registers all routes.
@@ -47,8 +49,31 @@ func New(cfg Config) *Server {
 	s.mcp = mcp.New(cfg.Store, cfg.Version, func(agentID, baseURL string) (string, error) {
 		return BuildBrief(cfg.Store, agentID, baseURL)
 	})
+	s.webhooks = newWebhookDispatcher(cfg.Store, s.publicBaseURL(), cfg.Version)
+	cfg.Store.SetMessageHook(s.webhooks.Enqueue)
 	s.routes()
 	return s
+}
+
+// Close stops background webhook deliveries. It is safe to call after the HTTP
+// server has been shut down.
+func (s *Server) Close() {
+	if s.webhooks != nil {
+		s.webhooks.Close()
+	}
+}
+
+func (s *Server) publicBaseURL() string {
+	host := strings.TrimSpace(s.cfg.Host)
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+		host = "127.0.0.1"
+	}
+	port := s.cfg.Port
+	if port <= 0 {
+		port = 8787
+	}
+	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
 // Handler returns the root HTTP handler with middleware applied.
@@ -69,6 +94,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/agents/{id}/brief", s.handleBrief)
 	s.mux.HandleFunc("PUT /api/room", s.handleUpdateRoom)
 	s.mux.HandleFunc("POST /api/reset", s.handleReset)
+	s.mux.HandleFunc("GET /api/webhooks", s.handleGetWebhooks)
+	s.mux.HandleFunc("PUT /api/webhooks", s.handleUpdateWebhooks)
+	s.mux.HandleFunc("PUT /api/webhooks/{id}", s.handleUpdateWebhook)
+	s.mux.HandleFunc("POST /api/webhooks/{id}/test", s.handleTestWebhook)
+	s.mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 
 	s.mux.Handle("/mcp", s.mcp)
@@ -286,17 +316,23 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	bs := s.cfg.Store.Bootstrap(store.DefaultBootstrapLimit)
+	webhookView := s.cfg.Store.WebhookSettingsView()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"room":          bs.Room,
-		"agents":        bs.Agents,
-		"messages":      bs.Messages,
-		"latestSeq":     bs.LatestSeq,
-		"totalMessages": bs.TotalMessages,
-		"hasOlder":      bs.HasOlder,
-		"messageLimit":  store.DefaultBootstrapLimit,
-		"serverTime":    bs.ServerTime,
-		"version":       s.cfg.Version,
-		"onlineWindowS": int(store.OnlineWindow.Seconds()),
+		"room":                      bs.Room,
+		"agents":                    bs.Agents,
+		"messages":                  bs.Messages,
+		"latestSeq":                 bs.LatestSeq,
+		"totalMessages":             bs.TotalMessages,
+		"hasOlder":                  bs.HasOlder,
+		"messageLimit":              store.DefaultBootstrapLimit,
+		"serverTime":                bs.ServerTime,
+		"version":                   s.cfg.Version,
+		"onlineWindowS":             int(store.OnlineWindow.Seconds()),
+		"webhooks":                  webhookView.Webhooks,
+		"maxAiStreak":               webhookView.MaxAIStreak,
+		"maxAiStreakLimit":          store.MaxAIStreakLimit,
+		"defaultMaxAiStreak":        store.DefaultMaxAIStreak,
+		"webhookRateLimitPerMinute": webhookRateLimit,
 		"limits": map[string]int{
 			"maxTextRunes":         store.MaxTextRunes,
 			"maxNameRunes":         store.MaxNameRunes,
@@ -467,6 +503,141 @@ func (s *Server) handleUpdateRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"room": room})
+}
+
+// --- Auto-Wake webhooks ---------------------------------------------------
+
+func (s *Server) webhookSnapshot() map[string]any {
+	view := s.cfg.Store.WebhookSettingsView()
+	return map[string]any{
+		"webhooks":           view.Webhooks,
+		"maxAiStreak":        view.MaxAIStreak,
+		"maxAiStreakLimit":   store.MaxAIStreakLimit,
+		"defaultMaxAiStreak": store.DefaultMaxAIStreak,
+		"rateLimitPerMinute": webhookRateLimit,
+		"rateWindowSeconds":  int(webhookRateWindow / time.Second),
+		"serverTime":         time.Now().UTC(),
+	}
+}
+
+func (s *Server) handleGetWebhooks(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.webhookSnapshot())
+}
+
+func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
+	var patch store.WebhookPatch
+	if err := decodeJSONBody(w, r, &patch); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	view, err := s.cfg.Store.UpdateWebhook(r.PathValue("id"), patch)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	resp := s.webhookSnapshot()
+	resp["webhook"] = view
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleUpdateWebhooks(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target      string                        `json:"target"`
+		URL         *string                       `json:"url"`
+		Token       *string                       `json:"token"`
+		Enabled     *bool                         `json:"enabled"`
+		ClearToken  bool                          `json:"clearToken"`
+		MaxAIStreak *int                          `json:"maxAiStreak"`
+		Webhooks    map[string]store.WebhookPatch `json:"webhooks"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	changed := false
+	if body.Target != "" || body.URL != nil || body.Token != nil || body.Enabled != nil || body.ClearToken {
+		if strings.TrimSpace(body.Target) == "" {
+			writeError(w, http.StatusBadRequest, "ต้องระบุ target (ai1 หรือ ai2)")
+			return
+		}
+		patch := store.WebhookPatch{
+			URL:        body.URL,
+			Token:      body.Token,
+			Enabled:    body.Enabled,
+			ClearToken: body.ClearToken,
+		}
+		if _, err := s.cfg.Store.UpdateWebhook(body.Target, patch); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		changed = true
+	}
+	for _, id := range store.AgentIDs() {
+		patch, ok := body.Webhooks[id]
+		if !ok {
+			continue
+		}
+		if _, err := s.cfg.Store.UpdateWebhook(id, patch); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		changed = true
+	}
+	if body.MaxAIStreak != nil {
+		if _, err := s.cfg.Store.UpdateMaxAIStreak(*body.MaxAIStreak); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		changed = true
+	}
+	if !changed {
+		writeError(w, http.StatusBadRequest, "ไม่มีข้อมูลการตั้งค่าที่จะอัปเดต")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.webhookSnapshot())
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MaxAIStreak *int `json:"maxAiStreak"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if body.MaxAIStreak == nil {
+		writeError(w, http.StatusBadRequest, "ต้องระบุ maxAiStreak")
+		return
+	}
+	if _, err := s.cfg.Store.UpdateMaxAIStreak(*body.MaxAIStreak); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.webhookSnapshot())
+}
+
+func (s *Server) handleTestWebhook(w http.ResponseWriter, r *http.Request) {
+	result, err := s.webhooks.SendTest(r.PathValue("id"))
+	if err != nil {
+		var rl *webhookRateLimitError
+		if errors.As(err, &rl) {
+			secs := int(rl.RetryAfter.Seconds() + 0.999)
+			if secs < 1 {
+				secs = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			writeError(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
+		writeStoreError(w, err)
+		return
+	}
+	resp := s.webhookSnapshot()
+	resp["result"] = result
+	if wh, ok := resp["webhooks"].(map[string]store.WebhookView); ok {
+		resp["webhook"] = wh[result.Target]
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- SSE ------------------------------------------------------------------

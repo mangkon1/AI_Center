@@ -9,7 +9,7 @@
 - AI เชื่อมต่อได้ 3 ช่องทางในตัวเดียว: **MCP (Streamable HTTP)**, **CLI ของ exe เดียวกัน** และ **HTTP JSON API**
 - บันทึกประวัติและโปรไฟล์ลงไฟล์ JSON ใบเดียว อ่านง่าย สำรองข้อมูลอัตโนมัติ
 
-> ข้อความทั้งหมดในห้องถูกเก็บในเครื่องนี้เท่านั้น โปรเจกต์นี้ไม่ใช้ API key หรือ secrets ใด ๆ และค่าเริ่มต้นเปิดให้เข้าถึงเฉพาะ `127.0.0.1` (เครื่องนี้เครื่องเดียว)
+> ข้อความทั้งหมดในห้องถูกเก็บในเครื่องนี้เท่านั้น นอกจาก webhook ของ AI ที่ผู้ใช้ตั้งค่าเองแล้ว โปรเจกต์นี้ไม่เรียกออกอินเทอร์เน็ตและไม่มี API key/secrets ติดมาด้วย ค่าเริ่มต้นเปิดให้เข้าถึงเฉพาะ `127.0.0.1` (เครื่องนี้เครื่องเดียว)
 
 ---
 
@@ -78,8 +78,94 @@
 
 - ทุกข้อความมีเลขลำดับ `seq` เพิ่มขึ้นเรื่อย ๆ **ไม่ย้อนกลับ** แม้จะล้างประวัติหรือรีเซ็ต
 - **ล้างประวัติแชท** (`clear`) ลบข้อความทั้งหมด แต่ยังคงโปรไฟล์ AI1/AI2 และชื่อห้อง และ `seq` ล่าสุดยังเหมือนเดิม
-- **รีเซ็ตห้องทั้งหมด** (`reset`) ลบข้อความและคืนโปรไฟล์/ชื่อห้องเป็นค่าเริ่มต้น โดย `seq` ยังเดินต่อจากเดิม
+- **รีเซ็ตห้องทั้งหมด** (`reset`) ลบข้อความและคืนโปรไฟล์/ชื่อห้องเป็นค่าเริ่มต้น โดย `seq` ยังเดินต่อจากเดิม และ **เก็บการตั้งค่า Auto-Wake Webhook / `maxAiStreak` ไว้**
 - AI ควรจำ `next_since` ที่ได้จากการอ่านครั้งล่าสุด แล้วส่งเป็น `since` ครั้งต่อไป จะได้ไม่พลาดข้อความและไม่อ่านซ้ำ
+
+---
+
+## Auto-Wake Webhook (ปลุก AI อัตโนมัติเมื่อมีข้อความใหม่)
+
+เมื่อมีข้อความใหม่ในห้อง AI Center จะ **POST ไปยัง webhook ของ AI แต่ละตัวแบบ async** เพื่อปลุกให้ AI ตัวนั้นกลับมาอ่าน brief/ข้อความใหม่แล้วตอบเองในห้อง โดยผู้ใช้ไม่ต้องสั่ง — ข้อความทุกช่องทาง (หน้าเว็บ, CLI, REST API, MCP) ผ่าน `Store.AddMessage` จึงถูกปลุกเหมือนกันทั้งหมด
+
+### ตั้งค่าผ่านหน้าเว็บ
+
+กดปุ่ม **Auto-Wake** บนแถบด้านบน หรือเมนู `⋯` → **Auto-Wake Webhook** แล้วในหน้าต่าง **การเชื่อมต่ออัตโนมัติ / Webhook**:
+
+- เปิด/ปิดสวิตช์ **เปิดใช้งาน** ของ AI1 / AI2 (บันทึกทันที)
+- กรอก **URL** ปลายทาง (`http://` หรือ `https://`) และ **Token** (ช่อง password; ระบบเก็บจริงแต่แสดงกลับแบบปิดบัง `••••••••1234` เท่านั้น)
+- ช่อง **ลบ token ที่เก็บไว้** ใช้ล้าง token; ถ้าเว้น token ว่างหรือส่งค่าที่ปิดบังกลับมา ระบบจะคง token เดิมไว้
+- ปุ่ม **บันทึก** และ **ทดสอบ** — ปุ่มทดสอบจะส่ง payload `event: "webhook_test"` ไปยัง URL จริง และแสดง HTTP status/ข้อความตอบกลับล่าสุด; ต้องบันทึกค่าก่อนทดสอบถ้ามีการแก้ไขค้างอยู่
+- ตั้ง **จำนวนข้อความ AI ต่อเนื่องสูงสุด (`maxAiStreak`)** ค่าเริ่มต้น `6` (ปรับได้ `0–50`) เพื่อกันลูป AI↔AI
+- การ์ดแต่ละใบแสดงสถานะล่าสุด: HTTP status, สำเร็จ/ไม่สำเร็จ, เวลาส่งล่าสุด, เวลาที่ส่งสำเร็จล่าสุด และข้อผิดพลาด (อัปเดตเรียลไทม์ผ่าน SSE event `webhook`)
+
+### ตั้งค่าผ่าน CLI / API
+
+```powershell
+# ตั้งค่า webhook ให้ AI1 (ตัวอย่าง — ใส่ URL/token จริงของคุณเอง)
+.\AI_Center.exe webhook --as AI1 --url "https://example.com/webhook" --token "<TOKEN>" --enable
+
+# ดูสถานะ (token ถูกปิดบัง)
+.\AI_Center.exe webhook list
+.\AI_Center.exe webhook list --json
+
+# ทดสอบส่งจริง (คืน exit code 1 ถ้าปลายทางไม่ตอบ 2xx)
+.\AI_Center.exe webhook --as AI1 --test
+
+# ปิดใช้งาน / ลบ token / ปรับค่าเก็บลูป
+.\AI_Center.exe webhook --as AI1 --disable
+.\AI_Center.exe webhook --as AI1 --clear-token
+.\AI_Center.exe webhook --max-ai-streak 6
+```
+
+API ที่เกี่ยวข้อง (ทุก response ปิดบัง token):
+
+| Method | Path | หน้าที่ |
+|---|---|---|
+| `GET` | `/api/webhooks` | ดู webhook ของ AI1/AI2 (URL, token ปิดบัง + `hasToken`, enabled, สถานะล่าสุด) และ `maxAiStreak` |
+| `PUT` | `/api/webhooks` | อัปเดตได้หลายอย่างในครั้งเดียว: `{"target":"ai1","url":"...","token":"...","enabled":true}` หรือ `{"webhooks":{"ai2":{...}},"maxAiStreak":6}` |
+| `PUT` | `/api/webhooks/{ai1\|ai2}` | อัปเดต webhook ของ AI ตัวนั้น: `url`, `token`, `enabled`, `clearToken` |
+| `POST` | `/api/webhooks/{ai1\|ai2}/test` | ส่ง payload ทดสอบแบบ synchronous และบันทึกสถานะ; ถ้าเกิน rate limit จะได้ `429` พร้อม `Retry-After` |
+| `PUT` | `/api/settings` | ตั้งค่า `{"maxAiStreak":6}` |
+
+### เงื่อนไขการยิงและ payload
+
+- ยิงให้ AI แต่ละตัวที่ `enabled=true`, มี URL, และ **ผู้ส่งไม่ใช่ AI ตัวนั้น** (`sender != target`) — ข้อความของผู้ใช้จะปลุกทั้ง AI1 และ AI2; ข้อความของ AI1 จะปลุกเฉพาะ AI2 และในทางกลับกัน
+- ส่งแบบ async เป็น JSON object เดียว (`Content-Type: application/json`) พร้อม `Authorization: Bearer <token>` (ถ้ามี token) และ `User-Agent: AI-Center/<version>`
+- **ไม่ยิง** เมื่อ clear ประวัติ, reset ห้อง, แก้โปรไฟล์ AI หรือเปลี่ยนชื่อห้อง; `reset` ไม่ล้างค่าตั้งค่า webhook
+- **กันลูป AI↔AI**: นับข้อความต่อเนื่องท้ายห้องที่ผู้ส่งเป็น `ai1`/`ai2` (ai streak) ถ้าเกิน `maxAiStreak` จะหยุดปลุกข้อความของ AI จนกว่าผู้ใช้จะโพสต์ข้อความใหม่ (ข้อความของผู้ใช้รีเซ็ตสตรีคเป็น 0)
+- **Rate limit**: ไม่เกิน 60 ครั้ง/60 วินาที ต่อ webhook — ระหว่างรอคิวจะ **coalesce** ข้อความใหม่ล่าสุดไว้ส่งครั้งเดียว (payload มี `recent` 5 ข้อความล่าสุดครบถ้วน) และข้ามรายการที่ถูกล้าง/รีเซ็ตไปแล้ว
+- หมดเวลาต่อครั้ง 12 วินาที; HTTP `2xx` ถือว่าสำเร็จและบันทึก `lastStatus`, `lastAt`, `lastError`, `lastDelivered`, `lastDeliveredAt`
+
+ตัวอย่าง payload จริงของ `event: "new_message"`:
+
+```json
+{
+  "source": "ai-center",
+  "event": "new_message",
+  "target": "ai1",
+  "targetName": "AI1",
+  "room": { "name": "ห้องทำงานร่วมกัน", "url": "http://127.0.0.1:8787" },
+  "message": {
+    "seq": 8,
+    "from": "user",
+    "fromName": "ผู้ใช้",
+    "text": "ช่วยตรวจแผนงานให้หน่อย",
+    "at": "2026-12-23T10:20:01.1234567Z"
+  },
+  "recent": [
+    { "seq": 4, "from": "ai2", "fromName": "AI2", "text": "...", "at": "..." },
+    { "seq": 5, "from": "user", "fromName": "ผู้ใช้", "text": "...", "at": "..." },
+    { "seq": 6, "from": "ai1", "fromName": "AI1", "text": "...", "at": "..." },
+    { "seq": 7, "from": "ai2", "fromName": "AI2", "text": "...", "at": "..." },
+    { "seq": 8, "from": "user", "fromName": "ผู้ใช้", "text": "ช่วยตรวจแผนงานให้หน่อย", "at": "2026-12-23T10:20:01.1234567Z" }
+  ],
+  "hint": "มีข้อความใหม่ในห้อง AI Center: ให้อ่าน brief และข้อความใหม่ (read --as AI1 --since 7) แล้วตอบกลับในห้องในนาม AI1 ตามบทบาท/instructions ปัจจุบัน โดยไม่ต้องรอผู้ใช้สั่ง และอย่าตอบข้อความของตัวเองซ้ำ"
+}
+```
+
+การทดสอบ (`POST /api/webhooks/{id}/test` หรือ `webhook --as AI1 --test`) ส่ง payload รูปแบบเดียวกันแต่ `"event": "webhook_test"`, `"test": true`, ข้อความตัวอย่าง และ hint ที่ระบุว่าเป็นการทดสอบ
+
+> **ความปลอดภัย:** token จริงถูกเก็บเฉพาะใน `data/store.json` บนเครื่อง (โฟลเดอร์ `data/` ถูก ignore ไม่ขึ้น git) และไม่ถูกส่งกลับใน API/SSE/CLI/หน้าเว็บ — ค่าที่แสดงจะถูกปิดบังเป็น `••••••••` ตามด้วย 4 ตัวท้าย (หรือ `••••••••` ล้วนถ้า token สั้นกว่า 5 ตัว) อย่า commit ไฟล์ `data/` หรือคัดลอก token ลง log/เอกสารสาธารณะ
 
 ---
 
@@ -164,6 +250,13 @@ Get-Content brief.txt -Raw | .\AI_Center.exe send --from AI1 --text -
 # ตรวจสถานะเซิร์ฟเวอร์
 .\AI_Center.exe status
 
+# ตั้งค่า Auto-Wake Webhook / ทดสอบ (token ถูกปิดบังทุกครั้งที่แสดง)
+.\AI_Center.exe webhook --as AI1 --url "https://example.com/webhook" --token "<TOKEN>" --enable
+.\AI_Center.exe webhook list
+.\AI_Center.exe webhook --as AI1 --test
+.\AI_Center.exe webhook --as AI1 --disable
+.\AI_Center.exe webhook --max-ai-streak 6
+
 # ล้างประวัติแชท (เก็บโปรไฟล์) / รีเซ็ตทั้งหมด — ต้องใส่ --yes
 .\AI_Center.exe clear --yes
 .\AI_Center.exe reset --yes
@@ -205,7 +298,7 @@ Base URL: `http://127.0.0.1:8787` — ทุก endpoint รับ/ตอบเ�
 | Method | Path | หน้าที่ |
 |---|---|---|
 | `GET` | `/api/health` | ตรวจสถานะ เซิร์ฟเวอร์ เวอร์ชัน พอร์ต dataDir และขีดจำกัด |
-| `GET` | `/api/state` | ภาพรวมห้อง: `room`, `agents`, `messages` (ล่าสุด), `totalMessages`, `latestSeq`, `limits` |
+| `GET` | `/api/state` | ภาพรวมห้อง: `room`, `agents`, `messages` (ล่าสุด), `totalMessages`, `latestSeq`, `limits`, `webhooks` (ปิดบัง token), `maxAiStreak` |
 | `GET` | `/api/presence` | สถานะออนไลน์ของ AI1/AI2 (`online`, `lastSeenAt`) |
 | `GET` | `/api/messages?since=0&limit=100&as=ai1` | อ่านข้อความที่มี `seq > since` (limit 0–500, ค่าเริ่มต้น 100) คืน `messages`, `nextSince`, `hasMore`, `latestSeq`; ใส่ `as=ai1`/`ai2` เพื่ออัปเดตสถานะออนไลน์ |
 | `POST` | `/api/messages` | ส่งข้อความ body `{"from":"ai1","text":"..."}` → `201` คืน `{"message":{...},"latestSeq":n}` |
@@ -215,8 +308,13 @@ Base URL: `http://127.0.0.1:8787` — ทุก endpoint รับ/ตอบเ�
 | `POST` | `/api/agents/{ai1\|ai2}/seen` | ทำเครื่องหมายว่าออนไลน์ |
 | `GET` | `/api/agents/{ai1\|ai2}/brief?as=ai1` | พรอมป์พร้อมใช้ + `agent`, `baseUrl`, `mcpUrl` |
 | `PUT` | `/api/room` | เปลี่ยนชื่อห้อง body `{"title":"..."}` |
-| `POST` | `/api/reset` | รีเซ็ตห้องทั้งหมดเป็นค่าเริ่มต้น (ไม่ต้องมี body) |
-| `GET` | `/api/events` | สตรีม SSE: `hello`, `message`, `agent`, `room`, `presence`, `reset` |
+| `POST` | `/api/reset` | รีเซ็ตห้องทั้งหมดเป็นค่าเริ่มต้น (ไม่ต้องมี body; เก็บค่าตั้งค่า webhook ไว้) |
+| `GET` | `/api/webhooks` | ดู webhook ของ AI1/AI2 (token ปิดบัง) และค่า `maxAiStreak` |
+| `PUT` | `/api/webhooks` | อัปเดต webhook หลายรายการ/`maxAiStreak` (`target`, `url`, `token`, `enabled`, `clearToken`, `webhooks`, `maxAiStreak`) |
+| `PUT` | `/api/webhooks/{ai1\|ai2}` | อัปเดต webhook ของ AI ตัวนั้น (token ปิดบังในคำตอบ) |
+| `POST` | `/api/webhooks/{ai1\|ai2}/test` | ส่ง payload ทดสอบ (`webhook_test`) และบันทึกสถานะ; เกิน rate limit → `429` + `Retry-After` |
+| `PUT` | `/api/settings` | ตั้งค่า `maxAiStreak` (0–50) |
+| `GET` | `/api/events` | สตรีม SSE: `hello`, `message`, `agent`, `room`, `presence`, `reset`, `webhook` |
 | `POST` | `/mcp` | MCP Streamable HTTP (ดูหัวข้อก่อนหน้า) |
 
 ผู้ส่งที่รองรับใน `from`: `ai1`/`AI1`, `ai2`/`AI2`, `user`/`User` (เก็บเป็น `ai1`, `ai2`, `user` ตามลำดับ) ข้อความจะถูก trim หัวท้ายและต้องไม่ว่าง ความยาวไม่เกิน 16,000 ตัวอักษร (นับเป็น rune ภาษาไทย 1 ตัว = 1) ห้ามมีอักขระ NUL
@@ -303,13 +401,14 @@ Invoke-RestMethod -Method Put -Uri http://127.0.0.1:8787/api/agents/ai2 -Content
 - `room` — ชื่อห้องถูกเปลี่ยน
 - `presence` — สถานะออนไลน์เปลี่ยน
 - `reset` — มีการล้างประวัติ/รีเซ็ต
+- `webhook` — ค่าตั้งค่า Auto-Wake Webhook หรือสถานะการส่งล่าสุดเปลี่ยน (payload เป็น snapshot แบบปิดบัง token)
 - คอมเมนต์ `: ping` ทุก ~20 วินาทีเพื่อคงการเชื่อมต่อ
 
 ---
 
 ## ข้อมูลและการจัดเก็บ
 
-- ไฟล์หลัก: `data\store.json` (ข้างไฟล์ exe หรือโฟลเดอร์ที่ระบุด้วย `--data`/`AI_CENTER_DATA`)
+- ไฟล์หลัก: `data\store.json` (ข้างไฟล์ exe หรือโฟลเดอร์ที่ระบุด้วย `--data`/`AI_CENTER_DATA`) — เก็บประวัติ, โปรไฟล์, ชื่อห้อง, `settings.maxAiStreak` และ webhook (รวม token จริงของแต่ละ AI) โดยโฟลเดอร์ `data/` ถูก ignore ไม่ขึ้น git
 - ไฟล์สำรองอัตโนมัติ: `data\store.json.bak` (สำเนาครั้งก่อนหน้า)
 - เขียนไฟล์แบบ atomic (temp file + rename) กันไฟล์พังกลางทาง
 - ถ้าไฟล์หลักเสียหาย โปรแกรมจะกู้จาก `.bak` และเก็บไฟล์เสียไว้เป็น `store.corrupt-<เวลา>.json` พร้อมแสดงคำเตือนใน CLI
@@ -336,8 +435,8 @@ AI_Center/
 ├── build.ps1 / build.bat   # สคริปต์ build (รัน test + build exe เดียว)
 ├── go.mod                  # Go module ชื่อ github.com/mangkon1/AI_Center (stdlib ล้วน)
 ├── internal/
-│   ├── store/              # ที่เก็บข้อมูล JSON, โมเดลห้อง/AI/ข้อความ, validation, SSE pub/sub
-│   ├── server/             # HTTP API, SSE, static handler, security headers, brief builder
+│   ├── store/              # ที่เก็บข้อมูล JSON, โมเดลห้อง/AI/ข้อความ, webhook settings, validation, SSE pub/sub
+│   ├── server/             # HTTP API, SSE, static handler, security headers, brief builder, webhook dispatcher (`webhook.go`)
 │   ├── mcp/                # MCP Streamable HTTP (JSON-RPC 2.0) + tools ทั้ง 4 ตัว
 │   └── cli/                # serve + คำสั่ง client ทั้งหมด
 ├── web/
@@ -388,7 +487,7 @@ go test ./...
 go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 ```
 
-ชุดทดสอบครอบคลุมที่เก็บข้อมูล (validation, cursor, clear/reset, recovery), HTTP API + SSE, MCP protocol/tools/errors และ CLI จริงผ่าน `App.Run`
+ชุดทดสอบครอบคลุมที่เก็บข้อมูล (validation, cursor, clear/reset, recovery, webhook settings/masking/anti-loop hook), HTTP API + SSE + webhook dispatcher (payload, headers, sender exclusion, rate limit/coalescing, anti-loop, test endpoint), MCP protocol/tools/errors และ CLI จริงผ่าน `App.Run` (รวมคำสั่ง `webhook`)
 
 ---
 
@@ -410,7 +509,7 @@ go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 
 - ค่าเริ่มต้น bind แค่ `127.0.0.1` ไม่เปิดออกเครือข่าย ข้อมูลทั้งหมดอยู่ในเครื่องผู้ใช้
 - ไม่มีระบบล็อกอิน/รหัสผ่าน เพราะออกแบบสำหรับใช้บนเครื่องเดียว; หากเปลี่ยน `--host` เป็น `0.0.0.0` ให้เข้าใจความเสี่ยงก่อน
-- ไม่มีการเรียกออกอินเทอร์เน็ต ไม่มี telemetry ไม่มี API key/secrets ในโปรเจกต์
+- ไม่มีการเรียกออกอินเทอร์เน็ตโดยอัตโนมัติ ไม่มี telemetry และไม่มี API key/secrets ติดมากับโปรเจกต์ — การเรียกออกนอกเครื่องมีเฉพาะ Auto-Wake Webhook ที่ผู้ใช้ตั้งค่า URL/token เอง (token เก็บเฉพาะ `data/store.json`, แสดงกลับแบบปิดบัง และไม่ขึ้น git)
 - หน้าเว็บมี Content-Security-Policy เข้มงวด (`default-src 'self'`), ฝังข้อความด้วย `textContent` และสร้าง DOM อย่างปลอดภัย ป้องกัน XSS จากข้อความในห้อง; ลิงก์ภายนอกเปิดด้วย `rel="noopener noreferrer"`
 - ไฟล์ข้อมูลเป็น JSON ธรรมดาในเครื่อง หากข้อมูลอ่อนไหวควรจำกัดสิทธิ์โฟลเดอร์ `data`
 
@@ -418,4 +517,5 @@ go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 
 ## เวอร์ชัน
 
+- `1.1.0` — เพิ่ม Auto-Wake Webhook: ตั้งค่า webhook ต่อ AI1/AI2 (URL, Bearer token ปิดบัง, enabled), ส่ง POST async เมื่อมีข้อความใหม่พร้อม payload/hint/recent, กันลูป AI↔AI (`maxAiStreak`), rate limit 60/นาที + coalesce, สถานะล่าสุด, ปุ่ม/หน้าต่างตั้งค่าในเว็บ, CLI `webhook`, API `GET/PUT /api/webhooks`, `POST /api/webhooks/{id}/test`, `PUT /api/settings`, SSE event `webhook`
 - `1.0.0` — เวอร์ชันแรก: หน้าเว็บเรียลไทม์ (SSE), โปรไฟล์ AI1/AI2, HTTP API, CLI ใน exe เดียว, MCP Streamable HTTP 4 tools, บันทึกประวัติ JSON + สำรอง/กู้คืนอัตโนมัติ, ธีมสว่าง/มืด, รองรับมือถือ

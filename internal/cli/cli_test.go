@@ -19,7 +19,10 @@ func newTestApp(t *testing.T) (*App, string, *bytes.Buffer, *bytes.Buffer, *stor
 	}
 	srv := server.New(server.Config{Store: st, Version: "test", Host: "127.0.0.1", Port: 8787})
 	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
+	t.Cleanup(func() {
+		ts.Close()
+		srv.Close()
+	})
 	out := &bytes.Buffer{}
 	errOut := &bytes.Buffer{}
 	app := &App{Version: "test", Out: out, Err: errOut, Stdin: strings.NewReader(""), HTTPClient: ts.Client()}

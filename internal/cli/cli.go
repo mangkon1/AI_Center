@@ -69,6 +69,8 @@ func (a *App) Run(args []string) int {
 		return a.runBrief(args[1:])
 	case "profile":
 		return a.runProfile(args[1:])
+	case "webhook":
+		return a.runWebhook(args[1:])
 	case "status", "health":
 		return a.runStatus(args[1:])
 	case "clear":
@@ -111,6 +113,15 @@ func (a *App) printHelp(w io.Writer) {
 
   AI_Center.exe profile --as AI1 --name "ชื่อ" --role "บทบาท" --instructions "คำแนะนำ"
       แก้โปรไฟล์ของ AI (ใส่เฉพาะฟิลด์ที่ต้องการเปลี่ยนก็ได้)
+
+  AI_Center.exe webhook list
+      ดูการตั้งค่า Auto-Wake Webhook และสถานะล่าสุดของ AI1/AI2 (token ถูกปิดบัง)
+  AI_Center.exe webhook --as AI1 --url "https://..." --token "..." --enable
+      ตั้งค่า webhook ปลุก AI1 เมื่อมีข้อความใหม่ (--disable เพื่อปิด, --clear-token เพื่อลบ token)
+  AI_Center.exe webhook --as AI1 --test
+      ส่ง payload ทดสอบไปยัง webhook ของ AI1 แล้วรายงาน HTTP status
+  AI_Center.exe webhook --max-ai-streak 6
+      กำหนดจำนวนข้อความ AI ต่อเนื่องสูงสุดก่อนหยุดปลุกอัตโนมัติ (กันลูป AI↔AI)
 
   AI_Center.exe status
       ตรวจสอบสถานะเซิร์ฟเวอร์
@@ -209,6 +220,7 @@ func (a *App) runServe(args []string) int {
 		Host:    hostVal,
 		Port:    actualPort,
 	})
+	defer webServer.Close()
 
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
@@ -944,6 +956,267 @@ func (a *App) runProfile(args []string) int {
 	fmt.Fprintf(a.Out, "  บทบาท      : %s\n", resp.Agent.Role)
 	fmt.Fprintf(a.Out, "  คำแนะนำ    : %d ตัวอักษร\n", utf8.RuneCountInString(resp.Agent.Instructions))
 	return 0
+}
+
+// --- webhook --------------------------------------------------------------
+
+type webhookSnapshot struct {
+	Webhooks           map[string]store.WebhookView `json:"webhooks"`
+	MaxAIStreak        int                          `json:"maxAiStreak"`
+	MaxAIStreakLimit   int                          `json:"maxAiStreakLimit"`
+	RateLimitPerMinute int                          `json:"rateLimitPerMinute"`
+	ServerTime         time.Time                    `json:"serverTime"`
+}
+
+type webhookTestResponse struct {
+	Webhooks    map[string]store.WebhookView `json:"webhooks"`
+	MaxAIStreak int                          `json:"maxAiStreak"`
+	Result      server.WebhookTestResult     `json:"result"`
+}
+
+func formatWebhookTime(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return "-"
+	}
+	return t.Local().Format("2006-01-02 15:04:05")
+}
+
+func printWebhookSnapshot(w io.Writer, snap webhookSnapshot) {
+	fmt.Fprintf(w, "Auto-Wake Webhook — maxAiStreak: %d\n", snap.MaxAIStreak)
+	for _, id := range store.AgentIDs() {
+		v, ok := snap.Webhooks[id]
+		if !ok {
+			continue
+		}
+		state := "ปิดใช้งาน"
+		if v.Enabled {
+			state = "เปิดใช้งาน"
+		}
+		fmt.Fprintf(w, "\n[%s] %s\n", strings.ToUpper(id), state)
+		if strings.TrimSpace(v.URL) == "" {
+			fmt.Fprintln(w, "  URL           : (ยังไม่ได้ตั้งค่า)")
+		} else {
+			fmt.Fprintf(w, "  URL           : %s\n", v.URL)
+		}
+		if v.HasToken {
+			fmt.Fprintf(w, "  Token         : %s\n", v.Token)
+		} else {
+			fmt.Fprintln(w, "  Token         : (ไม่ได้ตั้งค่า)")
+		}
+		if v.LastAt == nil {
+			fmt.Fprintln(w, "  ส่งล่าสุด      : ยังไม่เคยส่ง")
+			continue
+		}
+		statusText := fmt.Sprintf("HTTP %d", v.LastStatus)
+		if v.LastStatus == 0 {
+			statusText = "ไม่มีการตอบกลับ"
+		}
+		resultText := "ไม่สำเร็จ"
+		if v.LastDelivered {
+			resultText = "สำเร็จ"
+		}
+		fmt.Fprintf(w, "  ส่งล่าสุด      : %s (%s) เมื่อ %s\n", statusText, resultText, formatWebhookTime(v.LastAt))
+		if v.LastDeliveredAt != nil {
+			fmt.Fprintf(w, "  ส่งสำเร็จล่าสุด : %s\n", formatWebhookTime(v.LastDeliveredAt))
+		}
+		if strings.TrimSpace(v.LastError) != "" {
+			fmt.Fprintf(w, "  ข้อผิดพลาด     : %s\n", v.LastError)
+		}
+	}
+}
+
+func (a *App) runWebhook(args []string) int {
+	listMode := false
+	if len(args) > 0 && args[0] == "list" {
+		listMode = true
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("webhook", flag.ContinueOnError)
+	fs.SetOutput(a.Out)
+	as := fs.String("as", "", "AI ที่ต้องการตั้งค่าหรือทดสอบ: AI1 หรือ AI2")
+	rawURL := fs.String("url", "", "URL ปลายทางของ webhook (http/https)")
+	token := fs.String("token", "", "Bearer token สำหรับส่งไปกับ webhook (จะไม่ถูกแสดงกลับ)")
+	enable := fs.Bool("enable", false, "เปิดใช้งาน webhook")
+	disable := fs.Bool("disable", false, "ปิดใช้งาน webhook")
+	clearToken := fs.Bool("clear-token", false, "ลบ token ที่เก็บไว้")
+	test := fs.Bool("test", false, "ส่ง payload ทดสอบไปยัง webhook ของ AI ที่ระบุใน --as")
+	maxStreak := fs.Int("max-ai-streak", 0, "จำนวนข้อความ AI ต่อเนื่องสูงสุดก่อนหยุดปลุกอัตโนมัติ (0-50)")
+	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
+	fs.Usage = func() {
+		fmt.Fprintln(a.Out, "การใช้งาน:")
+		fmt.Fprintln(a.Out, "  AI_Center.exe webhook list [--server URL] [--json]")
+		fmt.Fprintln(a.Out, "  AI_Center.exe webhook --as AI1 --url URL --token TOKEN --enable")
+		fmt.Fprintln(a.Out, "  AI_Center.exe webhook --as AI1 --disable | --clear-token")
+		fmt.Fprintln(a.Out, "  AI_Center.exe webhook --as AI1 --test")
+		fmt.Fprintln(a.Out, "  AI_Center.exe webhook --max-ai-streak N")
+		fmt.Fprintln(a.Out, "")
+		fmt.Fprintln(a.Out, "ตั้งค่า Auto-Wake Webhook เพื่อปลุก AI ให้กลับมาอ่านและตอบเมื่อมีข้อความใหม่")
+		fmt.Fprintln(a.Out, "Token จะถูกปิดบังในผลลัพธ์ทุกครั้ง และไม่ถูกบันทึกในไฟล์ที่ commit ขึ้น git")
+		fmt.Fprintln(a.Out, "")
+		fmt.Fprintln(a.Out, "Flags:")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(a.Err, "ไม่รู้จักอาร์กิวเมนต์: %s\n", strings.Join(fs.Args(), " "))
+		fs.Usage()
+		return 2
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+
+	client := a.client(*serverFlag)
+
+	if listMode {
+		raw, err := client.do(http.MethodGet, "/api/webhooks", nil, nil, nil)
+		if err != nil {
+			return a.fail(err)
+		}
+		if *jsonOut {
+			writePrettyRawJSON(a.Out, raw)
+			return 0
+		}
+		var snap webhookSnapshot
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			fmt.Fprintf(a.Err, "อ่านคำตอบจากเซิร์ฟเวอร์ไม่สำเร็จ: %v\n", err)
+			return 1
+		}
+		printWebhookSnapshot(a.Out, snap)
+		return 0
+	}
+
+	var targetID string
+	if set["as"] {
+		id, err := store.NormalizeAgentID(*as)
+		if err != nil {
+			fmt.Fprintln(a.Err, "ผิดพลาด: --as ต้องเป็น AI1 หรือ AI2")
+			return 2
+		}
+		targetID = id
+	}
+	if set["enable"] && set["disable"] {
+		fmt.Fprintln(a.Err, "ผิดพลาด: เลือกใช้ --enable หรือ --disable อย่างใดอย่างหนึ่งเท่านั้น")
+		return 2
+	}
+	hasTargetPatch := set["url"] || set["token"] || set["enable"] || set["disable"] || set["clear-token"]
+	maxSet := set["max-ai-streak"]
+	if maxSet && (*maxStreak < 0 || *maxStreak > store.MaxAIStreakLimit) {
+		fmt.Fprintf(a.Err, "ผิดพลาด: --max-ai-streak ต้องอยู่ระหว่าง 0 ถึง %d\n", store.MaxAIStreakLimit)
+		return 2
+	}
+
+	if *test {
+		if targetID == "" {
+			fmt.Fprintln(a.Err, "ผิดพลาด: ต้องระบุ --as AI1 หรือ AI2 สำหรับ --test")
+			return 2
+		}
+		if hasTargetPatch || maxSet {
+			fmt.Fprintln(a.Err, "ผิดพลาด: ใช้ --test แยกจากคำสั่งตั้งค่าได้เลย")
+			return 2
+		}
+		raw, err := client.do(http.MethodPost, "/api/webhooks/"+targetID+"/test", nil, nil, nil)
+		if err != nil {
+			return a.fail(err)
+		}
+		if *jsonOut {
+			writePrettyRawJSON(a.Out, raw)
+			if !jsonTestOK(raw) {
+				return 1
+			}
+			return 0
+		}
+		var resp webhookTestResponse
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			fmt.Fprintf(a.Err, "อ่านคำตอบจากเซิร์ฟเวอร์ไม่สำเร็จ: %v\n", err)
+			return 1
+		}
+		target := strings.ToUpper(resp.Result.Target)
+		if target == "" {
+			target = strings.ToUpper(targetID)
+		}
+		statusText := fmt.Sprintf("HTTP %d", resp.Result.Status)
+		if resp.Result.Status == 0 {
+			statusText = "ไม่มีการตอบกลับ"
+		}
+		if resp.Result.OK {
+			fmt.Fprintf(a.Out, "ทดสอบ webhook %s สำเร็จ: %s (%s)\n", target, statusText, formatWebhookTime(&resp.Result.At))
+		} else {
+			fmt.Fprintf(a.Out, "ทดสอบ webhook %s ไม่สำเร็จ: %s (%s)\n", target, statusText, formatWebhookTime(&resp.Result.At))
+		}
+		if strings.TrimSpace(resp.Result.Error) != "" {
+			fmt.Fprintf(a.Out, "  ข้อผิดพลาด: %s\n", resp.Result.Error)
+		}
+		if strings.TrimSpace(resp.Result.Body) != "" {
+			fmt.Fprintf(a.Out, "  ปลายทางตอบกลับ: %s\n", resp.Result.Body)
+		}
+		if !resp.Result.OK {
+			return 1
+		}
+		return 0
+	}
+
+	if !hasTargetPatch && !maxSet {
+		fmt.Fprintln(a.Err, "ผิดพลาด: ต้องระบุอย่างน้อยหนึ่งอย่าง เช่น --url, --token, --enable, --disable, --clear-token, --test หรือ --max-ai-streak")
+		fs.Usage()
+		return 2
+	}
+	if hasTargetPatch && targetID == "" {
+		fmt.Fprintln(a.Err, "ผิดพลาด: ต้องระบุ --as AI1 หรือ AI2")
+		return 2
+	}
+	body := map[string]any{}
+	if hasTargetPatch {
+		body["target"] = targetID
+	}
+	if set["url"] {
+		body["url"] = *rawURL
+	}
+	if set["token"] {
+		body["token"] = *token
+	}
+	if *clearToken {
+		body["clearToken"] = true
+	}
+	if set["enable"] {
+		body["enabled"] = *enable
+	}
+	if set["disable"] {
+		body["enabled"] = !*disable
+	}
+	if maxSet {
+		body["maxAiStreak"] = *maxStreak
+	}
+	raw, err := client.do(http.MethodPut, "/api/webhooks", nil, body, nil)
+	if err != nil {
+		return a.fail(err)
+	}
+	if *jsonOut {
+		writePrettyRawJSON(a.Out, raw)
+		return 0
+	}
+	var snap webhookSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		fmt.Fprintf(a.Err, "อ่านคำตอบจากเซิร์ฟเวอร์ไม่สำเร็จ: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(a.Out, "อัปเดตการตั้งค่า Auto-Wake Webhook แล้ว")
+	printWebhookSnapshot(a.Out, snap)
+	return 0
+}
+
+func jsonTestOK(raw []byte) bool {
+	var resp struct {
+		Result struct {
+			OK bool `json:"ok"`
+		} `json:"result"`
+	}
+	return json.Unmarshal(raw, &resp) == nil && resp.Result.OK
 }
 
 // --- status / clear / reset ------------------------------------------------

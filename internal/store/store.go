@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,12 +29,17 @@ const (
 	MaxInstructionsRunes = 12000
 	MaxRoomTitleRunes    = 60
 
+	DefaultMaxAIStreak = 6
+	MaxAIStreakLimit   = 50
+	MaxWebhookURLLen   = 2048
+	MaxWebhookTokenLen = 4096
+
 	// DefaultBootstrapLimit is how many recent messages GET /api/state returns.
 	DefaultBootstrapLimit = 500
 	// OnlineWindow is how long an AI counts as "connected" after its last activity.
 	OnlineWindow = 2 * time.Minute
 
-	stateVersion = 1
+	stateVersion = 2
 )
 
 // Error is a validation or lookup error that is safe to show to API clients.
@@ -119,6 +125,63 @@ type PresenceInfo struct {
 	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
 }
 
+// WebhookConfig is the persisted Auto-Wake configuration and last delivery
+// status for one AI target. Token is never returned by the HTTP API.
+type WebhookConfig struct {
+	URL             string     `json:"url"`
+	Token           string     `json:"token,omitempty"`
+	Enabled         bool       `json:"enabled"`
+	LastStatus      int        `json:"lastStatus,omitempty"`
+	LastAt          *time.Time `json:"lastAt,omitempty"`
+	LastError       string     `json:"lastError,omitempty"`
+	LastDelivered   bool       `json:"lastDelivered,omitempty"`
+	LastDeliveredAt *time.Time `json:"lastDeliveredAt,omitempty"`
+}
+
+// Settings holds room-wide automation preferences.
+type Settings struct {
+	MaxAIStreak int                      `json:"maxAiStreak"`
+	Webhooks    map[string]WebhookConfig `json:"webhooks"`
+}
+
+// WebhookView is the safe, masked view of one webhook configuration.
+type WebhookView struct {
+	ID              string     `json:"id"`
+	URL             string     `json:"url"`
+	Token           string     `json:"token"`
+	HasToken        bool       `json:"hasToken"`
+	Enabled         bool       `json:"enabled"`
+	LastStatus      int        `json:"lastStatus"`
+	LastAt          *time.Time `json:"lastAt,omitempty"`
+	LastError       string     `json:"lastError"`
+	LastDelivered   bool       `json:"lastDelivered"`
+	LastDeliveredAt *time.Time `json:"lastDeliveredAt,omitempty"`
+}
+
+// WebhookSettingsView is the public snapshot returned by GET /api/webhooks.
+type WebhookSettingsView struct {
+	MaxAIStreak int                    `json:"maxAiStreak"`
+	Webhooks    map[string]WebhookView `json:"webhooks"`
+}
+
+// WebhookPatch updates one target webhook. Nil fields stay unchanged; an empty
+// or masked token keeps the existing token unless ClearToken is true.
+type WebhookPatch struct {
+	URL        *string `json:"url"`
+	Token      *string `json:"token"`
+	Enabled    *bool   `json:"enabled"`
+	ClearToken bool    `json:"clearToken,omitempty"`
+}
+
+// WebhookResult records the outcome of one delivery attempt.
+type WebhookResult struct {
+	Status    int
+	Body      string
+	Error     string
+	At        time.Time
+	Delivered bool
+}
+
 // Event is pushed to SSE subscribers whenever the room changes.
 type Event struct {
 	Type string
@@ -152,6 +215,7 @@ type persistedState struct {
 	Agents   map[string]agentRecord `json:"agents"`
 	Messages []Message              `json:"messages"`
 	LastSeq  int64                  `json:"lastSeq"`
+	Settings Settings               `json:"settings"`
 }
 
 // Store is the concurrency-safe in-memory state backed by a JSON file.
@@ -165,6 +229,7 @@ type Store struct {
 	subs       map[chan Event]struct{}
 	now        func() time.Time
 	warning    string
+	onMessage  func(Message, int)
 }
 
 // Open loads the store from dir (creating the directory and defaults when needed).
@@ -297,7 +362,40 @@ func normalizeState(st *persistedState, now time.Time) persistedState {
 	if st.LastSeq < maxSeq {
 		st.LastSeq = maxSeq
 	}
+	st.Version = stateVersion
+	st.Settings = normalizeSettings(st.Settings)
 	return *st
+}
+
+func defaultSettings() Settings {
+	webhooks := make(map[string]WebhookConfig, 2)
+	for _, id := range AgentIDs() {
+		webhooks[id] = WebhookConfig{}
+	}
+	return Settings{MaxAIStreak: DefaultMaxAIStreak, Webhooks: webhooks}
+}
+
+func cloneSettings(in Settings) Settings {
+	out := Settings{MaxAIStreak: in.MaxAIStreak, Webhooks: make(map[string]WebhookConfig, len(in.Webhooks))}
+	for k, v := range in.Webhooks {
+		out.Webhooks[k] = v
+	}
+	return out
+}
+
+func normalizeSettings(st Settings) Settings {
+	if st.Webhooks == nil {
+		return defaultSettings()
+	}
+	if st.MaxAIStreak < 0 || st.MaxAIStreak > MaxAIStreakLimit {
+		st.MaxAIStreak = DefaultMaxAIStreak
+	}
+	cleaned := make(map[string]WebhookConfig, 2)
+	for _, id := range AgentIDs() {
+		cleaned[id] = st.Webhooks[id]
+	}
+	st.Webhooks = cleaned
+	return st
 }
 
 func defaultState(now time.Time) persistedState {
@@ -311,6 +409,7 @@ func defaultState(now time.Time) persistedState {
 		},
 		Messages: make([]Message, 0),
 		LastSeq:  0,
+		Settings: defaultSettings(),
 	}
 }
 
@@ -532,6 +631,16 @@ func (s *Store) TouchAgent(rawID string) error {
 	return nil
 }
 
+// SetMessageHook registers a callback fired after a message is saved. The
+// callback receives the new message and the trailing AI streak length, and runs
+// without the store lock held. Only one hook is kept (the server registers its
+// Auto-Wake dispatcher here).
+func (s *Store) SetMessageHook(fn func(Message, int)) {
+	s.mu.Lock()
+	s.onMessage = fn
+	s.mu.Unlock()
+}
+
 // AddMessage validates and stores a new message, returning it with its new seq.
 func (s *Store) AddMessage(rawFrom, rawText string) (Message, error) {
 	from, err := NormalizeSender(rawFrom)
@@ -551,7 +660,6 @@ func (s *Store) AddMessage(rawFrom, rawText string) (Message, error) {
 
 	now := s.now().UTC()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	seq := s.state.LastSeq + 1
 	msg := Message{
@@ -569,6 +677,7 @@ func (s *Store) AddMessage(rawFrom, rawText string) (Message, error) {
 	if err := s.saveLocked(); err != nil {
 		s.state.Messages = s.state.Messages[:prevLen]
 		s.state.LastSeq = prevSeq
+		s.mu.Unlock()
 		return Message{}, fmt.Errorf("บันทึกข้อความไม่สำเร็จ: %w", err)
 	}
 	s.broadcastLocked(Event{Type: "message", Data: msg})
@@ -580,6 +689,20 @@ func (s *Store) AddMessage(rawFrom, rawText string) (Message, error) {
 			t := now
 			s.broadcastLocked(Event{Type: "presence", Data: PresencePayload{ID: from, Online: true, LastSeenAt: &t}})
 		}
+	}
+	aiStreak := 0
+	for i := len(s.state.Messages) - 1; i >= 0; i-- {
+		f := s.state.Messages[i].From
+		if f != AgentAI1 && f != AgentAI2 {
+			break
+		}
+		aiStreak++
+	}
+	hook := s.onMessage
+	s.mu.Unlock()
+
+	if hook != nil {
+		hook(msg, aiStreak)
 	}
 	return msg, nil
 }
@@ -690,6 +813,227 @@ func (s *Store) Presence() map[string]PresenceInfo {
 		out[id] = info
 	}
 	return out
+}
+
+// --- Auto-Wake webhook settings -------------------------------------------
+
+func maskToken(token string) string {
+	t := strings.TrimSpace(token)
+	if t == "" {
+		return ""
+	}
+	r := []rune(t)
+	if len(r) <= 4 {
+		return "••••••••"
+	}
+	return "••••••••" + string(r[len(r)-4:])
+}
+
+func truncateRunes(v string, max int) string {
+	r := []rune(v)
+	if len(r) <= max {
+		return v
+	}
+	return string(r[:max]) + "…"
+}
+
+func validateWebhookURL(raw string) (string, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(u) > MaxWebhookURLLen {
+		return "", newError("invalid_webhook_url", fmt.Sprintf("URL ของ webhook ยาวเกินกำหนด (สูงสุด %d ตัวอักษร)", MaxWebhookURLLen))
+	}
+	if strings.IndexFunc(u, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return "", newError("invalid_webhook_url", "URL ของ webhook มีอักขระที่ไม่รองรับ")
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", newError("invalid_webhook_url", "URL ของ webhook ต้องเป็น http:// หรือ https:// ที่สมบูรณ์")
+	}
+	return u, nil
+}
+
+func validateWebhookToken(raw string) (string, error) {
+	t := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(t) > MaxWebhookTokenLen {
+		return "", newError("invalid_webhook_token", fmt.Sprintf("Token ของ webhook ยาวเกินกำหนด (สูงสุด %d ตัวอักษร)", MaxWebhookTokenLen))
+	}
+	if strings.IndexFunc(t, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return "", newError("invalid_webhook_token", "Token ของ webhook มีอักขระที่ไม่รองรับ")
+	}
+	return t, nil
+}
+
+func (s *Store) webhookViewLocked(id string) WebhookView {
+	cfg := s.state.Settings.Webhooks[id]
+	return WebhookView{
+		ID:              id,
+		URL:             cfg.URL,
+		Token:           maskToken(cfg.Token),
+		HasToken:        strings.TrimSpace(cfg.Token) != "",
+		Enabled:         cfg.Enabled,
+		LastStatus:      cfg.LastStatus,
+		LastAt:          cfg.LastAt,
+		LastError:       cfg.LastError,
+		LastDelivered:   cfg.LastDelivered,
+		LastDeliveredAt: cfg.LastDeliveredAt,
+	}
+}
+
+func (s *Store) webhookSettingsViewLocked() WebhookSettingsView {
+	view := WebhookSettingsView{
+		MaxAIStreak: s.state.Settings.MaxAIStreak,
+		Webhooks:    make(map[string]WebhookView, 2),
+	}
+	for _, id := range AgentIDs() {
+		view.Webhooks[id] = s.webhookViewLocked(id)
+	}
+	return view
+}
+
+// WebhookSettingsView returns the masked settings snapshot safe for clients.
+func (s *Store) WebhookSettingsView() WebhookSettingsView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.webhookSettingsViewLocked()
+}
+
+// Webhook returns the raw configuration including the token. It is for the
+// server-side dispatcher only and must never be serialized to API clients.
+func (s *Store) Webhook(rawID string) (WebhookConfig, error) {
+	id, err := NormalizeAgentID(rawID)
+	if err != nil {
+		return WebhookConfig{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.Settings.Webhooks[id], nil
+}
+
+// UpdateWebhook applies a partial update to one target webhook.
+func (s *Store) UpdateWebhook(rawID string, patch WebhookPatch) (WebhookView, error) {
+	id, err := NormalizeAgentID(rawID)
+	if err != nil {
+		return WebhookView{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cur := s.state.Settings.Webhooks[id]
+	next := cur
+	if patch.URL != nil {
+		u, uerr := validateWebhookURL(*patch.URL)
+		if uerr != nil {
+			return WebhookView{}, uerr
+		}
+		next.URL = u
+	}
+	if patch.ClearToken {
+		next.Token = ""
+	} else if patch.Token != nil {
+		tok := strings.TrimSpace(*patch.Token)
+		if tok != "" && tok != maskToken(cur.Token) {
+			clean, terr := validateWebhookToken(tok)
+			if terr != nil {
+				return WebhookView{}, terr
+			}
+			next.Token = clean
+		}
+	}
+	if patch.Enabled != nil {
+		next.Enabled = *patch.Enabled
+	}
+	if next.Enabled && next.URL == "" {
+		return WebhookView{}, newError("webhook_url_required", "ต้องตั้งค่า URL ของ webhook ก่อนเปิดใช้งาน")
+	}
+	if next.URL != cur.URL || next.Token != cur.Token {
+		next.LastStatus = 0
+		next.LastAt = nil
+		next.LastError = ""
+		next.LastDelivered = false
+		next.LastDeliveredAt = nil
+	}
+	s.state.Settings.Webhooks[id] = next
+	if err := s.saveLocked(); err != nil {
+		s.state.Settings.Webhooks[id] = cur
+		return WebhookView{}, fmt.Errorf("บันทึกการตั้งค่า webhook ไม่สำเร็จ: %w", err)
+	}
+	s.broadcastLocked(Event{Type: "webhook", Data: s.webhookSettingsViewLocked()})
+	return s.webhookViewLocked(id), nil
+}
+
+// UpdateMaxAIStreak sets how many consecutive AI messages may trigger another
+// AI before Auto-Wake pauses until the user posts again.
+func (s *Store) UpdateMaxAIStreak(n int) (int, error) {
+	if n < 0 || n > MaxAIStreakLimit {
+		return 0, newError("invalid_max_ai_streak", fmt.Sprintf("ค่า maxAiStreak ต้องอยู่ระหว่าง 0 ถึง %d", MaxAIStreakLimit))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.state.Settings.MaxAIStreak
+	s.state.Settings.MaxAIStreak = n
+	if err := s.saveLocked(); err != nil {
+		s.state.Settings.MaxAIStreak = old
+		return 0, fmt.Errorf("บันทึกการตั้งค่า maxAiStreak ไม่สำเร็จ: %w", err)
+	}
+	s.broadcastLocked(Event{Type: "webhook", Data: s.webhookSettingsViewLocked()})
+	return n, nil
+}
+
+// RecordWebhookResult stores the latest delivery status for one target.
+func (s *Store) RecordWebhookResult(rawID string, res WebhookResult) (WebhookView, error) {
+	id, err := NormalizeAgentID(rawID)
+	if err != nil {
+		return WebhookView{}, err
+	}
+	at := res.At
+	if at.IsZero() {
+		at = s.now()
+	}
+	at = at.UTC()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.state.Settings.Webhooks[id]
+	old := cur
+	cur.LastStatus = res.Status
+	cur.LastAt = &at
+	cur.LastDelivered = res.Delivered
+	if res.Delivered {
+		cur.LastError = ""
+		cur.LastDeliveredAt = &at
+	} else {
+		msg := strings.TrimSpace(res.Error)
+		if msg == "" {
+			if res.Status != 0 {
+				msg = fmt.Sprintf("HTTP %d", res.Status)
+			} else {
+				msg = "ส่ง webhook ไม่สำเร็จ"
+			}
+		}
+		cur.LastError = truncateRunes(msg, 500)
+	}
+	s.state.Settings.Webhooks[id] = cur
+	if err := s.saveLocked(); err != nil {
+		s.state.Settings.Webhooks[id] = old
+		return WebhookView{}, fmt.Errorf("บันทึกสถานะ webhook ไม่สำเร็จ: %w", err)
+	}
+	s.broadcastLocked(Event{Type: "webhook", Data: s.webhookSettingsViewLocked()})
+	return s.webhookViewLocked(id), nil
+}
+
+// HasMessage reports whether a message with the given seq is still in history.
+func (s *Store) HasMessage(seq int64) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := len(s.state.Messages) - 1; i >= 0; i-- {
+		if s.state.Messages[i].Seq == seq {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeInline(s string) string {
@@ -812,6 +1156,7 @@ func (s *Store) ClearMessages() (int, error) {
 
 // ResetAll restores default profiles and room title and clears history. The
 // sequence counter is kept monotonic so connected clients never see seq reuse.
+// Automation settings (webhooks and maxAiStreak) are preserved.
 func (s *Store) ResetAll() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -819,6 +1164,7 @@ func (s *Store) ResetAll() error {
 	oldPresence := s.presence
 	fresh := defaultState(s.now())
 	fresh.LastSeq = oldState.LastSeq
+	fresh.Settings = cloneSettings(oldState.Settings)
 	s.state = fresh
 	s.presence = make(map[string]time.Time)
 	if err := s.saveLocked(); err != nil {
