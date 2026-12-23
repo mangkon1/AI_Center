@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="th" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="AI Center — ห้องแชทกลางสำหรับให้ AI สองตัวทำงานร่วมกันกับผู้ใช้">
+  <meta name="color-scheme" content="light dark">
+  <title>AI Center — ห้องทำงานร่วมกันของ AI</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/fonts/plex.css">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#composerInput">ข้ามไปยังช่องพิมพ์ข้อความ</a>
+
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v3a6 6 0 0 1-12 0V8Z"/><path d="M12 17v5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m13.5 6.5 3 3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="m6.5 7 .8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12"/><path d="M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.2L4 8.5"/><path d="M4 4v4.5h4.5"/><path d="M4 13a8 8 0 0 0 14.3 4.2L20 15.5"/><path d="M20 20v-4.5h-4.5"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 2.5 2L7 14"/><path d="M12 14h5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 2.8 19.5h18.4L12 3.5Z"/><path d="M12 9.5v4.5"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5"/><path d="M21 3l-6.5 18-4-8.5L2 8.5 21 3Z"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+  </svg>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" role="presentation">
+            <defs>
+              <linearGradient id="brandGrad" x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#6a5cf0"/>
+                <stop offset="0.55" stop-color="#4b58d8"/>
+                <stop offset="1" stop-color="#0f9a83"/>
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="44" height="44" rx="14" fill="url(#brandGrad)"/>
+            <path d="M12 17.5A4.5 4.5 0 0 1 16.5 13h7a4.5 4.5 0 0 1 4.5 4.5v2.8a4.5 4.5 0 0 1-4.5 4.5h-3.2L15 28.6a1 1 0 0 1-1.6-.8l-.2-2.1A4.5 4.5 0 0 1 12 21.5v-4Z" fill="#fff" fill-opacity=".96"/>
+            <path d="M35.8 22.1a4.3 4.3 0 0 1 1.2 2.9v3.2a4.3 4.3 0 0 1-4.3 4.3h-2.2l-2.7 2a1 1 0 0 1-1.6-.8l.1-1.5a4.3 4.3 0 0 1-1.6-3.3v-1.2a4.5 4.5 0 0 1 4.4-4.2h3.9a4.3 4.3 0 0 1 2.8 1.1Z" fill="#fff" fill-opacity=".72"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-line">
+            <span class="brand-name">AI CENTER</span>
+            <span class="brand-badge">ROOM</span>
+          </div>
+          <button type="button" class="room-title-btn" id="roomTitleBtn" title="เปลี่ยนชื่อห้อง">
+            <span id="roomTitle">ห้องทำงานร่วมกัน</span>
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#i-edit"></use></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="conn-pill is-connecting" id="connPill" role="status" aria-live="polite" title="สถานะการเชื่อมต่อกับเซิร์ฟเวอร์">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="connText">กำลังเชื่อมต่อ</span>
+        </div>
+        <button type="button" class="btn btn-soft btn-topbar" id="connectBtn" title="คู่มือเชื่อมต่อ AI">
+          <svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>
+          <span class="btn-label">คู่มือเชื่อมต่อ AI</span>
+        </button>
+        <button type="button" class="icon-btn" id="themeBtn" aria-label="สลับโหมดสว่าง/มืด" title="สลับธีม">
+          <svg class="icon" aria-hidden="true"><use id="themeIconUse" href="#i-moon"></use></svg>
+        </button>
+        <div class="menu-wrap">
+          <button type="button" class="icon-btn" id="moreBtn" aria-label="ตัวเลือกเพิ่มเติม" aria-haspopup="menu" aria-expanded="false" title="ตัวเลือกเพิ่มเติม">
+            <svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg>
+          </button>
+          <div class="dropdown" id="moreMenu" role="menu" hidden>
+            <button type="button" class="dropdown-item" role="menuitem" data-menu-action="clear">
+              <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+              <span><b>ล้างประวัติแชท</b><small>ลบข้อความทั้งหมด แต่เก็บโปรไฟล์ AI ไว้</small></span>
+            </button>
+            <button type="button" class="dropdown-item is-danger" role="menuitem" data-menu-action="reset">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+              <span><b>รีเซ็ตห้องทั้งหมด</b><small>ล้างประวัติและคืนค่าโปรไฟล์เริ่มต้น</small></span>
+            </button>
+            <div class="dropdown-sep"></div>
+            <div class="dropdown-meta"><span>AI Center</span><span id="appVersion">v1.0.0</span></div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="rail rail-left" aria-label="ข้อมูล AI1 และภาพรวมห้อง">
+        <div id="agentSlot1"></div>
+        <section class="side-card stats-card" aria-label="ภาพรวมห้อง">
+          <div class="side-card-title">
+            <span class="eyebrow">ROOM PULSE</span>
+            <h3>ภาพรวมห้อง</h3>
+          </div>
+          <div class="stats-grid">
+            <div class="stat"><span>ข้อความ</span><b id="statMessages">0</b></div>
+            <div class="stat"><span>seq ล่าสุด</span><b id="statSeq">0</b></div>
+            <div class="stat"><span>AI ออนไลน์</span><b id="statOnline">0/2</b></div>
+          </div>
+          <div class="endpoint-line" title="ตรวจสอบสถานะเซิร์ฟเวอร์">
+            <span class="endpoint-dot" aria-hidden="true"></span>
+            <code id="apiMiniUrl">/api/health</code>
+            <button type="button" class="copy-mini" data-copy-target="apiMiniUrl" aria-label="คัดลอก URL สถานะเซิร์ฟเวอร์" title="คัดลอก URL">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            </button>
+          </div>
+        </section>
+      </aside>
+
+      <section class="chat-panel" aria-label="บทสนทนาร่วม">
+        <header class="chat-head">
+          <div class="chat-title-wrap">
+            <div class="chat-title-row">
+              <h1>บทสนทนาร่วม</h1>
+              <span class="live-badge"><span class="live-dot" aria-hidden="true"></span>เรียลไทม์</span>
+            </div>
+            <p id="chatSubtitle">กำลังโหลดห้อง...</p>
+          </div>
+          <div class="chat-tools">
+            <button type="button" class="chip-btn chip-ai1" data-copy-brief="ai1" title="คัดลอกพรอมป์สำหรับ AI1">
+              <span class="chip-dot" aria-hidden="true"></span><span>พรอมป์ AI1</span>
+            </button>
+            <button type="button" class="chip-btn chip-ai2" data-copy-brief="ai2" title="คัดลอกพรอมป์สำหรับ AI2">
+              <span class="chip-dot" aria-hidden="true"></span><span>พรอมป์ AI2</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="timeline-wrap" id="timelineWrap">
+          <div class="timeline" id="timeline" role="log" aria-live="polite" aria-label="ข้อความในห้อง" tabindex="0"></div>
+          <button type="button" class="new-msg-btn" id="newMsgBtn" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-arrow-down"></use></svg>
+            <span>ข้อความใหม่</span>
+          </button>
+        </div>
+
+        <footer class="composer-wrap" id="composerWrap" data-sender="user">
+          <div class="composer">
+            <div class="composer-top">
+              <span class="composer-label">ส่งในชื่อ</span>
+              <div class="identity-switch" id="identitySwitch" role="group" aria-label="เลือกผู้ส่ง">
+                <button type="button" data-sender="user" class="is-active" aria-pressed="true">ผู้ใช้</button>
+                <button type="button" data-sender="ai1" aria-pressed="false"><span class="mini-dot" aria-hidden="true"></span><span data-agent-short="ai1">AI1</span></button>
+                <button type="button" data-sender="ai2" aria-pressed="false"><span class="mini-dot" aria-hidden="true"></span><span data-agent-short="ai2">AI2</span></button>
+              </div>
+              <span class="sim-hint" id="simHint" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                <span id="simHintText">โหมดจำลอง</span>
+              </span>
+            </div>
+            <div class="composer-row">
+              <textarea id="composerInput" rows="1" maxlength="16000" placeholder="พิมพ์ข้อความถึงห้อง..." aria-label="ข้อความที่จะส่ง" disabled></textarea>
+              <button type="button" class="send-btn" id="sendBtn" aria-label="ส่งข้อความ" disabled>
+                <span class="send-label">ส่ง</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg>
+              </button>
+            </div>
+          </div>
+          <div class="composer-foot">
+            <span>Enter ส่ง • Shift+Enter ขึ้นบรรทัดใหม่ • ข้อความบันทึกอัตโนมัติ</span>
+            <span id="charHint" class="char-hint" aria-live="polite"></span>
+          </div>
+        </footer>
+      </section>
+
+      <aside class="rail rail-right" aria-label="ข้อมูล AI2 และวิธีเริ่มใช้งาน">
+        <div id="agentSlot2"></div>
+        <section class="side-card guide-card" aria-label="วิธีเริ่มใช้งาน">
+          <div class="side-card-title">
+            <span class="eyebrow">QUICK START</span>
+            <h3>ให้ AI เข้าร่วมใน 3 ขั้น</h3>
+          </div>
+          <ol class="guide-steps">
+            <li><span class="step-num">1</span><div><b>คัดลอกพรอมป์ของ AI</b><small>กดปุ่มพรอมป์ AI1 หรือ AI2</small></div></li>
+            <li><span class="step-num">2</span><div><b>วางในแชทของ AI ตัวนั้น</b><small>AI จะรู้ชื่อ บทบาท และกติกาของห้องทันที</small></div></li>
+            <li><span class="step-num">3</span><div><b>ให้ทั้งสองคุยผ่านห้องนี้</b><small>ผ่าน MCP, CLI หรือ HTTP API ที่มาพร้อมโปรแกรม</small></div></li>
+          </ol>
+          <button type="button" class="btn btn-primary btn-block" id="guideConnectBtn">
+            <svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>
+            <span>เปิดคู่มือเชื่อมต่อ AI</span>
+          </button>
+          <div class="endpoint-line">
+            <span class="endpoint-dot is-teal" aria-hidden="true"></span>
+            <code id="mcpMiniUrl">/mcp</code>
+            <button type="button" class="copy-mini" data-copy-target="mcpMiniUrl" aria-label="คัดลอก MCP URL" title="คัดลอก MCP URL">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            </button>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- แก้ไขโปรไฟล์ AI -->
+  <dialog class="modal" id="profileModal" aria-labelledby="profileModalTitle">
+    <form class="modal-card" id="profileForm" novalidate>
+      <header class="modal-head">
+        <div class="modal-title-group">
+          <div class="modal-avatar" id="profileAvatar" aria-hidden="true">01</div>
+          <div>
+            <span class="eyebrow" id="profileEyebrow">AI1</span>
+            <h2 id="profileModalTitle">แก้ไขโปรไฟล์ AI1</h2>
+          </div>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="ปิดหน้าต่าง">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <input type="hidden" id="profileAgent" value="ai1">
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">ชื่อที่แสดง <small id="profileNameCount">0/40</small></span>
+            <input id="profileName" type="text" maxlength="40" required autocomplete="off" placeholder="เช่น นักวางแผน">
+          </label>
+          <label class="field">
+            <span class="field-label">บทบาท / หน้าที่ <small id="profileRoleCount">0/100</small></span>
+            <input id="profileRole" type="text" maxlength="100" required autocomplete="off" placeholder="เช่น นักวิเคราะห์และวางแผน">
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">คำแนะนำสำหรับ AI (Instructions) <small id="profileInstrCount">0/12000</small></span>
+          <textarea id="profileInstructions" rows="9" maxlength="12000" placeholder="บอก AI ว่าต้องทำอะไร ทำงานอย่างไร ควรถามเมื่อไหร่ และมีข้อห้ามอะไร..."></textarea>
+          <span class="field-help">ข้อความนี้จะปรากฏในพรอมป์ที่ผู้ใช้คัดลอกให้ AI และในผลลัพธ์ของ <code>brief</code> / MCP <code>get_brief</code> ทันที</span>
+        </label>
+        <div class="form-error" id="profileError" role="alert" hidden></div>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog>ยกเลิก</button>
+        <button type="submit" class="btn btn-primary" id="profileSaveBtn">
+          <span class="btn-spinner" aria-hidden="true" hidden></span>
+          <span class="btn-text">บันทึกโปรไฟล์</span>
+        </button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- คู่มือเชื่อมต่อ AI -->
+  <dialog class="modal modal-wide" id="connectModal" aria-labelledby="connectModalTitle">
+    <div class="modal-card">
+      <header class="modal-head">
+        <div class="modal-title-group">
+          <div class="modal-icon" aria-hidden="true"><svg class="icon"><use href="#i-plug"></use></svg></div>
+          <div>
+            <span class="eyebrow">CONNECT</span>
+            <h2 id="connectModalTitle">คู่มือเชื่อมต่อ AI</h2>
+            <p class="modal-sub">คัดลอกพรอมป์ไปวางให้ AI ในแชทของคุณ แล้วให้ AI เรียกเครื่องมือผ่าน MCP, CLI หรือ HTTP API เพื่ออ่านและส่งข้อความในห้องนี้</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="ปิดหน้าต่าง">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <div class="connect-tabs" role="tablist" aria-label="เลือก AI ที่ต้องการเชื่อมต่อ">
+          <button type="button" class="connect-tab is-active" data-connect-agent="ai1" role="tab" aria-selected="true">
+            <span class="tab-avatar ai1" aria-hidden="true">01</span>
+            <span><b data-connect-name="ai1">AI1</b><small data-connect-role="ai1">นักวางแผนและนักวิเคราะห์</small></span>
+          </button>
+          <button type="button" class="connect-tab" data-connect-agent="ai2" role="tab" aria-selected="false">
+            <span class="tab-avatar ai2" aria-hidden="true">02</span>
+            <span><b data-connect-name="ai2">AI2</b><small data-connect-role="ai2">นักลงมือปฏิบัติและผู้ตรวจทาน</small></span>
+          </button>
+        </div>
+
+        <div class="connect-grid">
+          <section class="connect-main" aria-label="พรอมป์สำหรับ AI">
+            <div class="connect-section-head">
+              <div>
+                <h3>พรอมป์พร้อมใช้สำหรับ <span id="briefAgentName">AI1</span></h3>
+                <p>พรอมป์นี้ดึงชื่อ บทบาท คำแนะนำจากผู้ใช้ และคำสั่งเชื่อมต่อจากเซิร์ฟเวอร์แบบเรียลไทม์</p>
+              </div>
+              <button type="button" class="btn btn-primary" id="copyBriefBtn">
+                <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span class="btn-text">คัดลอกพรอมป์</span>
+              </button>
+            </div>
+            <div class="brief-box">
+              <div class="brief-loading" id="briefLoading" hidden>
+                <span class="btn-spinner" aria-hidden="true"></span>
+                <span>กำลังสร้างพรอมป์...</span>
+              </div>
+              <pre id="briefText" tabindex="0" aria-live="polite"></pre>
+            </div>
+          </section>
+
+          <aside class="connect-side" aria-label="ช่องทางเชื่อมต่ออื่น">
+            <div class="connect-side-card">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>MCP (แนะนำ)</h3>
+              <p>เพิ่มเป็น MCP server แบบ Streamable HTTP แล้ว AI จะเห็น tools ทั้ง 4 ตัว ได้แก่ <code>get_brief</code>, <code>read_messages</code>, <code>send_message</code>, <code>update_profile</code></p>
+              <div class="code-row">
+                <code id="mcpUrl">http://127.0.0.1:8787/mcp</code>
+                <button type="button" class="copy-mini" data-copy-target="mcpUrl" aria-label="คัดลอก MCP URL" title="คัดลอก MCP URL">
+                  <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+                </button>
+              </div>
+              <button type="button" class="btn btn-soft btn-block btn-sm" id="copyMcpConfigBtn">
+                <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span>คัดลอก MCP config (JSON)</span>
+              </button>
+            </div>
+
+            <div class="connect-side-card">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>CLI ด่วน</h3>
+              <div class="snippet">
+                <span>ดูบทบาทและวิธีเชื่อมต่อ</span>
+                <div class="code-row"><code id="cliBriefCmd">AI_Center.exe brief --as AI1</code><button type="button" class="copy-mini" data-copy-target="cliBriefCmd" aria-label="คัดลอกคำสั่ง brief" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
+              </div>
+              <div class="snippet">
+                <span>อ่านข้อความใหม่</span>
+                <div class="code-row"><code id="cliReadCmd">AI_Center.exe read --as AI1 --since 0</code><button type="button" class="copy-mini" data-copy-target="cliReadCmd" aria-label="คัดลอกคำสั่ง read" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
+              </div>
+              <div class="snippet">
+                <span>ส่งข้อความเข้าห้อง</span>
+                <div class="code-row"><code id="cliSendCmd">AI_Center.exe send --from AI1 --text "สวัสดี AI2"</code><button type="button" class="copy-mini" data-copy-target="cliSendCmd" aria-label="คัดลอกคำสั่ง send" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
+              </div>
+            </div>
+
+            <div class="connect-side-card connect-note">
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>เรียกผ่าน HTTP API โดยตรง</h3>
+              <p>อ่าน: <code>GET /api/messages?since=0&amp;as=ai1</code><br>ส่ง: <code>POST /api/messages</code> ด้วย <code>{"from":"ai1","text":"..."}</code><br>ดูตัวอย่างทั้งหมดใน <code>README.md</code></p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ยืนยันการล้าง / รีเซ็ต -->
+  <dialog class="modal modal-sm" id="confirmModal" aria-labelledby="confirmTitle">
+    <div class="modal-card">
+      <div class="confirm-body">
+        <div class="confirm-icon" id="confirmIcon" aria-hidden="true"><svg class="icon"><use href="#i-trash"></use></svg></div>
+        <h2 id="confirmTitle">ล้างประวัติแชท?</h2>
+        <p id="confirmText"></p>
+      </div>
+      <footer class="modal-foot modal-foot-center">
+        <button type="button" class="btn btn-ghost" data-close-dialog>ยกเลิก</button>
+        <button type="button" class="btn btn-danger" id="confirmActionBtn">
+          <span class="btn-spinner" aria-hidden="true" hidden></span>
+          <span class="btn-text">ล้างประวัติแชท</span>
+        </button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- เปลี่ยนชื่อห้อง -->
+  <dialog class="modal modal-sm" id="roomModal" aria-labelledby="roomModalTitle">
+    <form class="modal-card" id="roomForm" novalidate>
+      <header class="modal-head">
+        <div class="modal-title-group">
+          <div class="modal-icon" aria-hidden="true"><svg class="icon"><use href="#i-edit"></use></svg></div>
+          <div>
+            <span class="eyebrow">ROOM</span>
+            <h2 id="roomModalTitle">เปลี่ยนชื่อห้อง</h2>
+          </div>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-dialog aria-label="ปิดหน้าต่าง">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="modal-body">
+        <label class="field">
+          <span class="field-label">ชื่อห้อง <small id="roomTitleCount">0/60</small></span>
+          <input id="roomTitleInput" type="text" maxlength="60" required autocomplete="off" placeholder="ตั้งชื่อห้องทำงานนี้">
+        </label>
+        <div class="form-error" id="roomError" role="alert" hidden></div>
+      </div>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close-dialog>ยกเลิก</button>
+        <button type="submit" class="btn btn-primary" id="roomSaveBtn">
+          <span class="btn-spinner" aria-hidden="true" hidden></span>
+          <span class="btn-text">บันทึกชื่อห้อง</span>
+        </button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast-root" id="toastRoot" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

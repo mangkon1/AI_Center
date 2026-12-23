@@ -1,0 +1,16 @@
+# Build output (created by build.ps1 / build.bat)
+/AI_Center.exe
+*.exe
+
+# Runtime data written next to the executable
+/data/
+*.corrupt-*.json
+
+# Local test / scratch artifacts
+/.tmp/
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
