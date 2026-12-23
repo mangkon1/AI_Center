@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -21,10 +22,11 @@ import (
 
 // Config configures a Server.
 type Config struct {
-	Store   *store.Store
-	Version string
-	Host    string
-	Port    int
+	Store      *store.Store
+	Version    string
+	Host       string
+	Port       int
+	Executable string
 }
 
 // Server holds the HTTP handlers and dependencies.
@@ -47,7 +49,7 @@ func New(cfg Config) *Server {
 		mux:     http.NewServeMux(),
 	}
 	s.mcp = mcp.New(cfg.Store, cfg.Version, func(agentID, baseURL string) (string, error) {
-		return BuildBrief(cfg.Store, agentID, baseURL)
+		return BuildBriefWithExecutable(cfg.Store, agentID, baseURL, cfg.Executable)
 	})
 	s.webhooks = newWebhookDispatcher(cfg.Store, s.publicBaseURL(), cfg.Version)
 	cfg.Store.SetMessageHook(s.webhooks.Enqueue)
@@ -307,6 +309,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"messages":      bs.TotalMessages,
 		"latestSeq":     bs.LatestSeq,
 		"dataDir":       s.cfg.Store.Dir(),
+		"executable":    s.cfg.Executable,
+		"runtimeFile":   filepath.Join(s.cfg.Store.Dir(), "runtime.json"),
 		"mcpEndpoint":   s.baseURL(r) + "/mcp",
 		"apiVersion":    "v1",
 		"maxTextRunes":  store.MaxTextRunes,
@@ -327,6 +331,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"messageLimit":              store.DefaultBootstrapLimit,
 		"serverTime":                bs.ServerTime,
 		"version":                   s.cfg.Version,
+		"dataDir":                   s.cfg.Store.Dir(),
+		"executable":                s.cfg.Executable,
+		"runtimeFile":               filepath.Join(s.cfg.Store.Dir(), "runtime.json"),
 		"onlineWindowS":             int(store.OnlineWindow.Seconds()),
 		"webhooks":                  webhookView.Webhooks,
 		"maxAiStreak":               webhookView.MaxAIStreak,
@@ -473,7 +480,7 @@ func (s *Server) handleBrief(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	brief, err := BuildBrief(s.cfg.Store, id, s.baseURL(r))
+	brief, err := BuildBriefWithExecutable(s.cfg.Store, id, s.baseURL(r), s.cfg.Executable)
 	if err != nil {
 		writeStoreError(w, err)
 		return

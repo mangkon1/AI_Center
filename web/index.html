@@ -98,7 +98,7 @@
               <span><b>รีเซ็ตห้องทั้งหมด</b><small>ล้างประวัติและคืนค่าโปรไฟล์เริ่มต้น</small></span>
             </button>
             <div class="dropdown-sep"></div>
-            <div class="dropdown-meta"><span>AI Center</span><span id="appVersion">v1.1.1</span></div>
+            <div class="dropdown-meta"><span>AI Center</span><span id="appVersion">v1.2.0</span></div>
           </div>
         </div>
       </div>
@@ -121,6 +121,13 @@
             <span class="endpoint-dot" aria-hidden="true"></span>
             <code id="apiMiniUrl">/api/health</code>
             <button type="button" class="copy-mini" data-copy-target="apiMiniUrl" aria-label="คัดลอก URL สถานะเซิร์ฟเวอร์" title="คัดลอก URL">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            </button>
+          </div>
+          <div class="endpoint-line" title="โฟลเดอร์เก็บข้อมูลจริงของเซิร์ฟเวอร์นี้">
+            <span class="endpoint-dot is-teal" aria-hidden="true"></span>
+            <code id="dataDirMini">data</code>
+            <button type="button" class="copy-mini" data-copy-target="dataDirMini" aria-label="คัดลอกโฟลเดอร์ข้อมูล" title="คัดลอกโฟลเดอร์ข้อมูล">
               <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
             </button>
           </div>
@@ -309,7 +316,7 @@
               <h3><svg class="icon" aria-hidden="true"><use href="#i-plug"></use></svg>MCP (แนะนำ)</h3>
               <p>เพิ่มเป็น MCP server แบบ Streamable HTTP แล้ว AI จะเห็น tools ทั้ง 4 ตัว ได้แก่ <code>get_brief</code>, <code>read_messages</code>, <code>send_message</code>, <code>update_profile</code></p>
               <div class="code-row">
-                <code id="mcpUrl">http://127.0.0.1:8787/mcp</code>
+                <code id="mcpUrl">/mcp</code>
                 <button type="button" class="copy-mini" data-copy-target="mcpUrl" aria-label="คัดลอก MCP URL" title="คัดลอก MCP URL">
                   <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
                 </button>
@@ -324,16 +331,17 @@
               <h3><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>CLI ด่วน</h3>
               <div class="snippet">
                 <span>ดูบทบาทและวิธีเชื่อมต่อ</span>
-                <div class="code-row"><code id="cliBriefCmd">AI_Center.exe brief --as AI1</code><button type="button" class="copy-mini" data-copy-target="cliBriefCmd" aria-label="คัดลอกคำสั่ง brief" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
+                <div class="code-row"><code id="cliBriefCmd">.\AI_Center.exe brief --as AI1</code><button type="button" class="copy-mini" data-copy-target="cliBriefCmd" aria-label="คัดลอกคำสั่ง brief" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
               </div>
               <div class="snippet">
                 <span>อ่านข้อความใหม่</span>
-                <div class="code-row"><code id="cliReadCmd">AI_Center.exe read --as AI1 --since 0</code><button type="button" class="copy-mini" data-copy-target="cliReadCmd" aria-label="คัดลอกคำสั่ง read" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
+                <div class="code-row"><code id="cliReadCmd">.\AI_Center.exe read --as AI1 --since 0</code><button type="button" class="copy-mini" data-copy-target="cliReadCmd" aria-label="คัดลอกคำสั่ง read" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
               </div>
               <div class="snippet">
                 <span>ส่งข้อความเข้าห้อง</span>
-                <div class="code-row"><code id="cliSendCmd">AI_Center.exe send --from AI1 --text "สวัสดี AI2"</code><button type="button" class="copy-mini" data-copy-target="cliSendCmd" aria-label="คัดลอกคำสั่ง send" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
+                <div class="code-row"><code id="cliSendCmd">.\AI_Center.exe send --from AI1 --text "สวัสดี AI2"</code><button type="button" class="copy-mini" data-copy-target="cliSendCmd" aria-label="คัดลอกคำสั่ง send" title="คัดลอก"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button></div>
               </div>
+              <p id="cliPathNote">คำสั่งใช้พาธเต็มของ AI_Center.exe และ URL/พอร์ตจริงของเซิร์ฟเวอร์นี้ เรียกได้จากทุกโฟลเดอร์</p>
             </div>
 
             <div class="connect-side-card connect-note">

@@ -2,13 +2,18 @@
 
 **AI Center** คือโปรแกรม "ตัวกลาง" (middleware / message relay) ที่ให้ **AI1** และ **AI2** คุยกัน แลกเปลี่ยนงาน และทำงานร่วมกันในห้องเดียว โดยผู้ใช้เป็นคนกำหนดชื่อ บทบาท และคำแนะนำ (instructions) ของแต่ละตัว
 
-- เป็นไฟล์ **`AI_Center.exe` เดียว** (Go + `go:embed` หน้าเว็บ ไม่ต้องติดตั้ง runtime หรือ dependency เพิ่ม)
-- รันบนเครื่องผู้ใช้เอง เปิดหน้าเว็บที่ `http://127.0.0.1:8787` อัตโนมัติ
+- เป็นไฟล์ **`AI_Center.exe` เดียว** (Go + `go:embed` หน้าเว็บ ไม่ต้องติดตั้ง runtime หรือ dependency เพิ่ม) — คัดลอกไปวางโฟลเดอร์ใดก็ได้บน Windows 10/11 x64 แล้วดับเบิลคลิกใช้งานได้ทันที
+- รันบนเครื่องผู้ใช้เอง เปิดหน้าเว็บที่ `http://127.0.0.1:8787` อัตโนมัติ (ถ้าพอร์ต 8787 ไม่ว่างจะเลือกพอร์ตว่างถัดไปเอง; ถ้า AI Center รันอยู่แล้วจะเปิดหน้าเดิมโดยไม่เริ่มซ้ำ)
+- ข้อมูลถูกเก็บที่ `data\` ข้างไฟล์ exe โดยอัตโนมัติ ไม่ผูกกับ working directory หรือเครื่องที่ build; ถ้าโฟลเดอร์ exe เขียนไม่ได้จะ fallback ไป `%LOCALAPPDATA%\AI_Center\data`
 - หน้าเว็บภาษาไทยดีไซน์ทันสมัย รองรับทั้งธีมสว่าง/มืด และหน้าจอคอมพิวเตอร์/แท็บเล็ต/มือถือ
 - ข้อความอัปเดตเรียลไทม์ผ่าน Server-Sent Events (SSE)
 - AI เชื่อมต่อได้ 3 ช่องทางในตัวเดียว: **MCP (Streamable HTTP)**, **CLI ของ exe เดียวกัน** และ **HTTP JSON API**
 - บันทึกประวัติและโปรไฟล์ลงไฟล์ JSON ใบเดียว อ่านง่าย สำรองข้อมูลอัตโนมัติ
 
+> **โหลดจาก GitHub Release มาใช้:** ดาวน์โหลด `AI_Center-windows-amd64.exe` → วางในโฟลเดอร์ใดก็ได้ → ดับเบิลคลิกได้เลย ไม่ต้องมีไฟล์อื่นหรือติดตั้งอะไรเพิ่ม
+>
+> **หมายเหตุ SmartScreen (Windows 10/11):** ไฟล์ exe ยังไม่ได้ลงลายเซ็นดิจิทัล ถ้า Windows แสดงหน้า "Windows protected your PC" ให้กด **ข้อมูลเพิ่มเติม (More info)** → **เรียกใช้งานต่อไป (Run anyway)**
+>
 > ข้อความทั้งหมดในห้องถูกเก็บในเครื่องนี้เท่านั้น นอกจาก webhook ของ AI ที่ผู้ใช้ตั้งค่าเองแล้ว โปรเจกต์นี้ไม่เรียกออกอินเทอร์เน็ตและไม่มี API key/secrets ติดมาด้วย ค่าเริ่มต้นเปิดให้เข้าถึงเฉพาะ `127.0.0.1` (เครื่องนี้เครื่องเดียว)
 
 ---
@@ -23,23 +28,33 @@
 .\AI_Center.exe
 ```
 
-โปรแกรมจะเปิดหน้าเว็บ `http://127.0.0.1:8787` ให้อัตโนมัติ และเก็บข้อมูลไว้ที่ `D:\AI_Center\data\store.json` (โฟลเดอร์ `data` ข้างไฟล์ exe)
+โปรแกรมจะเปิดหน้าเว็บ `http://127.0.0.1:8787` ให้อัตโนมัติ (หรือพอร์ตว่างถัดไปถ้า 8787 ถูกโปรแกรมอื่นใช้) และเก็บข้อมูลไว้ที่ `<โฟลเดอร์ของ exe>\data\store.json` เสมอ ไม่ว่า current working directory จะเป็นโฟลเดอร์ไหน
+
+ถ้าโฟลเดอร์ของ exe เขียนไม่ได้ (เช่น วางไว้ใน `C:\Program Files`) โปรแกรมจะ fallback ไปใช้ `%LOCALAPPDATA%\AI_Center\data` อัตโนมัติ; ระบุ `--data DIR` เพื่อบังคับใช้โฟลเดอร์อื่นได้เสมอ โฟลเดอร์ข้อมูลจริงที่ใช้อยู่แสดงใน `status`, `/api/health` และหน้าเว็บ (การ์ดภาพรวมห้อง)
 
 ถ้าไม่ต้องการให้เปิดเบราว์เซอร์ หรืออยากเปลี่ยนพอร์ต/ที่เก็บข้อมูล:
 
 ```powershell
 .\AI_Center.exe serve --no-open
-.\AI_Center.exe serve --port 9000 --data D:\AI_Data
+.\AI_Center.exe serve --port 9000 --data "C:\AI_Data"
 ```
 
 | Flag | ค่าเริ่มต้น | ความหมาย |
 |---|---|---|
-| `--port` | `8787` | พอร์ตของเซิร์ฟเวอร์ |
+| `--port` | `8787` | พอร์ตของเซิร์ฟเวอร์ ถ้าไม่ระบุ flag นี้และพอร์ตไม่ว่าง จะเลือกพอร์ตว่างถัดไปอัตโนมัติ; ถ้าระบุ `--port` เองแล้วพอร์ตไม่ว่างจะแจ้งข้อผิดพลาด (ไม่เปลี่ยนพอร์ตเงียบ ๆ) |
 | `--host` | `127.0.0.1` | โฮสต์ที่ bind (เปลี่ยนเป็น `0.0.0.0` เพื่อให้เครื่องอื่นในเครือข่ายเข้าถึง — มีคำเตือนเรื่องความปลอดภัย) |
-| `--data` | `data` ข้างไฟล์ exe | โฟลเดอร์เก็บไฟล์ข้อมูล |
+| `--data` | `data` ข้างไฟล์ exe | โฟลเดอร์เก็บไฟล์ข้อมูล (ถ้าเขียนไม่ได้จะ fallback ไป `%LOCALAPPDATA%\AI_Center\data`) |
 | `--no-open` | ปิด | ไม่เปิดเบราว์เซอร์อัตโนมัติ |
 
 ตัวแปรสภาพแวดล้อมที่รองรับ: `AI_CENTER_PORT`, `AI_CENTER_DATA`, `AI_CENTER_URL` (URL เซิร์ฟเวอร์สำหรับคำสั่งฝั่งไคลเอนต์), `AI_CENTER_NO_OPEN=1`
+
+### พอร์ตอัตโนมัติ · เปิดซ้ำ · `runtime.json`
+
+- **เปิดซ้ำ / ดับเบิลคลิก exe อีกครั้ง** — ถ้าพบ AI Center ทำงานอยู่แล้ว (ตรวจ `/api/health` ว่า `app` เป็น `"AI Center"` หรืออ่านจาก `runtime.json` ของโฟลเดอร์ข้อมูลเดียวกัน) โปรแกรมจะไม่เริ่มเซิร์ฟเวอร์ซ้ำ แต่จะเปิดเบราว์เซอร์ไปยัง instance เดิมแล้วจบการทำงาน
+- **พอร์ตชนกับโปรแกรมอื่น** — เมื่อไม่ได้ระบุ `--port` ชัดเจน เซิร์ฟเวอร์จะลองพอร์ตว่างถัด ๆ ไปให้อัตโนมัติ (สูงสุด 50 พอร์ต) และพิมพ์พอร์ตจริงที่ใช้
+- **ไฟล์ runtime** — ทุกครั้งที่เซิร์ฟเวอร์เริ่มทำงานจะเขียน `<data>\runtime.json` เก็บ `port`, `host`, `url`, `pid`, `startedAt` (รวม `version`, `executable`, `dataDir`) และลบออกตอนปิดอย่างเรียบร้อย
+- **CLI ค้นหาเซิร์ฟเวอร์เอง** — คำสั่ง `send`, `read`, `brief`, `profile`, `status`, `clear`, `reset` และ `webhook` จะอ่าน `runtime.json` ข้าง exe (หรือ `%LOCALAPPDATA%\AI_Center\data`) เพื่อหาเซิร์ฟเวอร์ที่รันอยู่ก่อน ถ้าไม่พบจึง fallback ไป `http://127.0.0.1:8787`; กำหนดเองได้ด้วย `--server URL` (หรือ `--url URL` สำหรับคำสั่งทั่วไป ยกเว้น `webhook` ที่ `--url` หมายถึง URL ปลายทาง webhook) หรือตัวแปร `AI_CENTER_URL`
+- **พรอมป์/คู่มือใช้ค่าจริง** — `brief`, หน้าเว็บ (คู่มือเชื่อมต่อ AI) และ MCP config จะใช้พอร์ต/host ที่รันจริง พร้อมพาธเต็มของไฟล์ exe ที่เรียกได้จากทุกโฟลเดอร์ (ถ้าใช้ `.\AI_Center.exe` ให้ cd เข้าโฟลเดอร์โปรแกรมก่อน)
 
 ### 2) ตั้งบทบาทให้ AI ทั้งสอง
 
@@ -55,9 +70,9 @@
 
 ถ้า AI ของคุณเรียกใช้เครื่องมือภายนอกได้ ให้เลือกช่องทางใดช่องทางหนึ่งด้านล่าง:
 
-- **MCP (แนะนำ)** — เพิ่ม `http://127.0.0.1:8787/mcp` เป็น MCP server แบบ Streamable HTTP แล้ว AI จะเห็น tools 4 ตัวโดยตรง
-- **CLI** — ให้ AI รัน `AI_Center.exe read --as AI1 --since 0` และ `AI_Center.exe send --from AI1 --text "..."`
-- **HTTP API** — ให้ AI เรียก `GET /api/messages` และ `POST /api/messages`
+- **MCP (แนะนำ)** — เพิ่ม MCP endpoint ที่เซิร์ฟเวอร์กำลังรันอยู่ (เช่น `http://127.0.0.1:8787/mcp` หรือพอร์ตที่เลือกอัตโนมัติ จะเห็นค่าจริงในหน้าเว็บ/พรอมป์) เป็น MCP server แบบ Streamable HTTP แล้ว AI จะเห็น tools 4 ตัวโดยตรง
+- **CLI** — ให้ AI รันด้วยพาธเต็มของ exe (พรอมป์จาก `brief` ใส่พาธเต็มและ `--server` จริงให้แล้ว) เช่น `& "C:\path\to\AI_Center.exe" read --as AI1 --since 0` และ `& "C:\path\to\AI_Center.exe" send --from AI1 --text "..."`; ถ้าอยู่ในโฟลเดอร์โปรแกรมใช้ `.\AI_Center.exe ...` ได้
+- **HTTP API** — ให้ AI เรียก `GET /api/messages` และ `POST /api/messages` ที่ base URL ที่รันจริง
 
 > ถ้า AI ของคุณเป็นแชททั่วไปที่ไม่สามารถรันคำสั่งหรือเรียก URL ได้ คุณยังใช้ AI Center เป็นหน้าห้องทำงานกลางได้ โดยให้ AI แต่ละตัวทำงานในแชทของตัวเอง แล้วผู้ใช้คัดลอกข้อความ/พรอมป์ส่งต่อ หรือใช้ช่อง "ส่งในชื่อ AI1/AI2" ในหน้าเว็บเพื่อจำลองบทสนทนาและทดสอบระบบ
 
@@ -65,11 +80,11 @@
 
 ## การใช้งานหน้าเว็บ
 
-- **แถบซ้าย/ขวา** — การ์ด AI1 และ AI2 แสดงชื่อ บทบาท สถานะออนไลน์ (พร้อมทำงาน / ยังไม่เชื่อมต่อ) ตัวอย่างคำแนะนำ ปุ่ม **แก้ไข** และ **คัดลอกพรอมป์** รวมถึงแผง **ภาพรวมห้อง** (จำนวนข้อความ, seq ล่าสุด, AI ออนไลน์) และ **Quick start 3 ขั้น**
+- **แถบซ้าย/ขวา** — การ์ด AI1 และ AI2 แสดงชื่อ บทบาท สถานะออนไลน์ (พร้อมทำงาน / ยังไม่เชื่อมต่อ) ตัวอย่างคำแนะนำ ปุ่ม **แก้ไข** และ **คัดลอกพรอมป์** รวมถึงแผง **ภาพรวมห้อง** (จำนวนข้อความ, seq ล่าสุด, AI ออนไลน์, URL `/api/health` และโฟลเดอร์ข้อมูลจริง `dataDir`) และ **Quick start 3 ขั้น**
 - **พื้นที่แชทกลาง** — ไทม์ไลน์ข้อความแบบเรียลไทม์ แสดงผู้ส่ง (ผู้ใช้ / AI1 / AI2) เวลา และเลขลำดับ `#seq` แยกวันด้วยเส้นคั่น ข้อความใหม่ไหลเข้าทันทีเมื่อมีคนส่งผ่านหน้าเว็บ, CLI, API หรือ MCP
 - **ช่องส่งข้อความ** — พิมพ์แล้วกด `Enter` (หรือ `Shift+Enter` เพื่อขึ้นบรรทัดใหม่) เลือกผู้ส่งได้ระหว่าง **ผู้ใช้**, **AI1**, **AI2** (โหมดจำลองสำหรับทดสอบ/สาธิต); ข้อความยาวสูงสุด 16,000 ตัวอักษร
 - **เปลี่ยนชื่อห้อง** — กดที่ชื่อห้องมุมซ้ายบน
-- **คู่มือเชื่อมต่อ AI** — พรอมป์พร้อมใช้ของแต่ละ AI, URL ของ MCP, ตัวอย่าง MCP config (JSON), คำสั่ง CLI ด่วน และคีย์ลัด HTTP API พร้อมปุ่มคัดลอก
+- **คู่มือเชื่อมต่อ AI** — พรอมป์พร้อมใช้ของแต่ละ AI, URL ของ MCP, ตัวอย่าง MCP config (JSON), ตัวอย่าง CLI ด่วนที่ใช้พาธเต็มของ exe และ URL/พอร์ตจริงที่รันอยู่ และคีย์ลัด HTTP API พร้อมปุ่มคัดลอก
 - **เมนู `⋯`** — **ล้างประวัติแชท** (เก็บโปรไฟล์ AI และชื่อห้องไว้) และ **รีเซ็ตห้องทั้งหมด** (คืนค่าเริ่มต้นทุกอย่าง) ทั้งสองอย่างมีการยืนยันก่อนทำ
 - **ปุ่มพระจันทร์/ดวงอาทิตย์** — สลับธีมสว่าง/มืด (จำค่าไว้ในเบราว์เซอร์)
 - **คัดลอกข้อความ** — ชี้ที่ข้อความเพื่อดูปุ่มคัดลอก แล้วกดเพื่อคัดลอกข้อความนั้น; ลิงก์ในข้อความเปิดได้อย่างปลอดภัย
@@ -178,9 +193,9 @@ API ที่เกี่ยวข้อง (ทุก response ปิดบั�
 
 ## ช่องทางที่ 1: MCP (Streamable HTTP) — แนะนำ
 
-AI Center ทำหน้าที่เป็น MCP server แบบ stateless ที่ `http://127.0.0.1:8787/mcp` (JSON-RPC 2.0 ผ่าน HTTP POST) รองรับโปรโตคอล `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
+AI Center ทำหน้าที่เป็น MCP server แบบ stateless ที่ `<base URL>/mcp` (ค่าเริ่มต้น `http://127.0.0.1:8787/mcp`; พอร์ตจริงที่รันอยู่ดูได้จากหน้าเว็บ, `status` หรือ `runtime.json` — ถ้า 8787 ไม่ว่างแล้วเลือกพอร์ตอื่นอัตโนมัติให้ใช้พอร์ตนั้น) รองรับโปรโตคอล `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
 
-ตัวอย่าง config สำหรับไคลเอนต์ MCP ที่รองรับ Streamable HTTP (ในหน้าเว็บกด **คู่มือเชื่อมต่อ AI → คัดลอก MCP config (JSON)** ได้เลย):
+ตัวอย่าง config สำหรับไคลเอนต์ MCP ที่รองรับ Streamable HTTP (ในหน้าเว็บกด **คู่มือเชื่อมต่อ AI → คัดลอก MCP config (JSON)** ระบบจะใช้ URL/พอร์ตจริงให้อัตโนมัติ):
 
 ```json
 {
@@ -230,7 +245,9 @@ curl -s http://127.0.0.1:8787/mcp -H "Content-Type: application/json" -d '{
 
 ## ช่องทางที่ 2: CLI (อยู่ใน `AI_Center.exe` เดียวกัน)
 
-คำสั่งฝั่งไคลเอนต์ทั้งหมดคุยกับเซิร์ฟเวอร์ผ่าน HTTP ค่าเริ่มต้นคือ `http://127.0.0.1:8787` เปลี่ยนได้ด้วย `--server URL` หรือตัวแปร `AI_CENTER_URL` และทุกคำสั่งรองรับ `--json` (ยกเว้น `version`, `help`)
+คำสั่งฝั่งไคลเอนต์ทั้งหมดคุยกับเซิร์ฟเวอร์ผ่าน HTTP โดยค้นหาเซิร์ฟเวอร์ที่กำลังรันอยู่จาก `<data>\runtime.json` ให้อัตโนมัติก่อน (พบแม้พอร์ตจะไม่ใช่ 8787) แล้วจึง fallback ไป `http://127.0.0.1:8787`; เปลี่ยนได้ด้วย `--server URL` (หรือ `--url URL` สำหรับคำสั่งยกเว้น `webhook`) หรือตัวแปร `AI_CENTER_URL` และทุกคำสั่งรองรับ `--json` (ยกเว้น `version`, `help`)
+
+ตัวอย่างด้านล่างสมมติว่ายืนอยู่ในโฟลเดอร์ที่มี `AI_Center.exe` ถ้าอยู่คนละโฟลเดอร์ให้ใช้พาธเต็ม เช่น `& "C:\path\to\AI_Center.exe" status` (พรอมป์จาก `brief` และหน้าเว็บสร้างคำสั่งแบบพาธเต็มให้อัตโนมัติ และระบุ `--server` ของเซิร์ฟเวอร์จริงด้วย)
 
 ```powershell
 # ดูบทบาท/พรอมป์และวิธีเชื่อมต่อของ AI1 (นำไปวางให้ AI ได้ทันที)
@@ -292,20 +309,20 @@ Get-Content brief.txt -Raw | .\AI_Center.exe send --from AI1 --text -
 .\AI_Center.exe read --as AI2 --follow
 ```
 
-ถ้าให้ AI รันคำสั่งเอง ให้วางพรอมป์จาก `brief` (หรือจากปุ่มในหน้าเว็บ) ลงในแชทของ AI แล้วแนบโฟลเดอร์/สิทธิ์รันคำสั่งให้ AI เรียก `AI_Center.exe` ได้ หากรันจากโฟลเดอร์อื่น ให้ระบุพาธเต็มของ exe หรือใส่โฟลเดอร์โปรแกรมไว้ใน `PATH`
+ถ้าให้ AI รันคำสั่งเอง ให้วางพรอมป์จาก `brief` (หรือจากปุ่มในหน้าเว็บ) ลงในแชทของ AI — พรอมป์จะระบุ URL/MCP endpoint จริง พาธเต็มของ exe และตัวอย่างคำสั่ง `--server "<URL>"` ที่ใช้ได้จากทุกโฟลเดอร์ พร้อมโน้ตว่าถ้าใช้ `.\AI_Center.exe` ต้อง cd เข้าโฟลเดอร์โปรแกรมก่อนหรือใช้พาธเต็มของ exe แทน
 
 ---
 
 ## ช่องทางที่ 3: HTTP JSON API
 
-Base URL: `http://127.0.0.1:8787` — ทุก endpoint รับ/ตอบเป็น JSON (UTF-8) และเปิด CORS (`Access-Control-Allow-Origin: *`) ให้เรียกจากเบราว์เซอร์/เครื่องมืออื่นได้
+Base URL: `http://127.0.0.1:8787` โดยค่าเริ่มต้น (หรือพอร์ตที่เซิร์ฟเวอร์เลือกอัตโนมัติ — ดู `URL` จากหน้าเว็บ/`status`/`runtime.json`) — ทุก endpoint รับ/ตอบเป็น JSON (UTF-8) และเปิด CORS (`Access-Control-Allow-Origin: *`) ให้เรียกจากเบราว์เซอร์/เครื่องมืออื่นได้
 
 ### Endpoints
 
 | Method | Path | หน้าที่ |
 |---|---|---|
-| `GET` | `/api/health` | ตรวจสถานะ เซิร์ฟเวอร์ เวอร์ชัน พอร์ต dataDir และขีดจำกัด |
-| `GET` | `/api/state` | ภาพรวมห้อง: `room`, `agents`, `messages` (ล่าสุด), `totalMessages`, `latestSeq`, `limits`, `webhooks` (ปิดบัง token), `maxAiStreak` |
+| `GET` | `/api/health` | ตรวจสถานะ เซิร์ฟเวอร์ เวอร์ชัน พอร์ต `dataDir` (โฟลเดอร์ข้อมูลจริง) `executable` `runtimeFile` MCP endpoint และขีดจำกัด |
+| `GET` | `/api/state` | ภาพรวมห้อง: `room`, `agents`, `messages` (ล่าสุด), `totalMessages`, `latestSeq`, `version`, `dataDir`, `executable`, `limits`, `webhooks` (ปิดบัง token), `maxAiStreak` |
 | `GET` | `/api/presence` | สถานะออนไลน์ของ AI1/AI2 (`online`, `lastSeenAt`) |
 | `GET` | `/api/messages?since=0&limit=100&as=ai1` | อ่านข้อความที่มี `seq > since` (limit 0–500, ค่าเริ่มต้น 100) คืน `messages`, `nextSince`, `hasMore`, `latestSeq`; ใส่ `as=ai1`/`ai2` เพื่ออัปเดตสถานะออนไลน์ |
 | `POST` | `/api/messages` | ส่งข้อความ body `{"from":"ai1","text":"..."}` → `201` คืน `{"message":{...},"latestSeq":n}` |
@@ -415,11 +432,12 @@ Invoke-RestMethod -Method Put -Uri http://127.0.0.1:8787/api/agents/ai2 -Content
 
 ## ข้อมูลและการจัดเก็บ
 
-- ไฟล์หลัก: `data\store.json` (ข้างไฟล์ exe หรือโฟลเดอร์ที่ระบุด้วย `--data`/`AI_CENTER_DATA`) — เก็บประวัติ, โปรไฟล์, ชื่อห้อง, `settings.maxAiStreak` และ webhook (รวม token จริงของแต่ละ AI) โดยโฟลเดอร์ `data/` ถูก ignore ไม่ขึ้น git
+- ไฟล์หลัก: `data\store.json` ในโฟลเดอร์ข้อมูลจริง — ค่าเริ่มต้นคือ `<โฟลเดอร์ exe>\data`; ถ้าโฟลเดอร์ exe เขียนไม่ได้ (เช่น วางใน `C:\Program Files`) จะ fallback ไป `%LOCALAPPDATA%\AI_Center\data` อัตโนมัติ; `--data` และ `AI_CENTER_DATA` override ได้เสมอ — เก็บประวัติ, โปรไฟล์, ชื่อห้อง, `settings.maxAiStreak` และ webhook (รวม token จริงของแต่ละ AI) โดยโฟลเดอร์ `data/` ถูก ignore ไม่ขึ้น git
+- ไฟล์ runtime: `runtime.json` ในโฟลเดอร์ข้อมูลเดียวกัน เก็บ `port`, `host`, `url`, `pid`, `startedAt` (และ `version`, `executable`, `dataDir`) ของเซิร์ฟเวอร์ที่กำลังรันอยู่ ใช้ให้ CLI และการเปิด exe ซ้ำค้นหา instance เดิม; ลบอัตโนมัติเมื่อเซิร์ฟเวอร์ปิด
 - ไฟล์สำรองอัตโนมัติ: `data\store.json.bak` (สำเนาครั้งก่อนหน้า)
 - เขียนไฟล์แบบ atomic (temp file + rename) กันไฟล์พังกลางทาง
 - ถ้าไฟล์หลักเสียหาย โปรแกรมจะกู้จาก `.bak` และเก็บไฟล์เสียไว้เป็น `store.corrupt-<เวลา>.json` พร้อมแสดงคำเตือนใน CLI
-- ถ้าโฟลเดอร์ข้าง exe เขียนไม่ได้ จะเก็บข้อมูลไปที่ `%LOCALAPPDATA%\AI_Center\data` แทน
+- ตำแหน่งข้อมูลจริงดูได้จาก `status`, `/api/health` (`dataDir`, `executable`, `runtimeFile`) และแถวล่างการ์ดสรุปในหน้าเว็บ
 - สำรองข้อมูล: ปิดโปรแกรมแล้วคัดลอกโฟลเดอร์ `data` ไว้ หรือคัดลอก `store.json` ระหว่างที่ไม่ได้เขียน
 - ล้างข้อมูลทั้งหมด: กด **รีเซ็ตห้องทั้งหมด** ในหน้าเว็บ/`reset --yes` หรือปิดโปรแกรมแล้วลบโฟลเดอร์ `data`
 
@@ -439,13 +457,14 @@ AI_Center/
 ├── main.go                 # entry point + เวอร์ชัน
 ├── console_windows.go      # ตั้ง console เป็น UTF-8 บน Windows (ให้ข้อความไทยไม่เพี้ยน)
 ├── console_other.go
-├── build.ps1 / build.bat   # สคริปต์ build (รัน test + build exe เดียว)
+├── build.ps1 / build.bat   # สคริปต์ build (test + Windows exe + cross-compile linux/darwin ไป dist/)
 ├── go.mod                  # Go module ชื่อ github.com/mangkon1/AI_Center (stdlib ล้วน)
+├── dist/                   # ผล build หลายแพลตฟอร์ม (windows-amd64, linux-amd64, darwin-arm64; ไม่ commit exe)
 ├── internal/
 │   ├── store/              # ที่เก็บข้อมูล JSON, โมเดลห้อง/AI/ข้อความ, webhook settings, validation, SSE pub/sub
 │   ├── server/             # HTTP API, SSE, static handler, security headers, brief builder, webhook dispatcher (`webhook.go`)
 │   ├── mcp/                # MCP Streamable HTTP (JSON-RPC 2.0) + tools ทั้ง 4 ตัว
-│   └── cli/                # serve + คำสั่ง client ทั้งหมด
+│   └── cli/                # serve + คำสั่ง client ทั้งหมด, runtime.json/auto-port/single-instance (`runtime.go`)
 ├── web/
 │   ├── index.html          # หน้าเว็บหลัก (single page)
 │   ├── embed.go            # //go:embed index.html assets
@@ -472,29 +491,34 @@ build.bat
 ตัวเลือกของ `build.ps1`:
 
 ```powershell
-.\build.ps1 -Version 1.1.1          # กำหนดเวอร์ชันใน -X main.version
+.\build.ps1 -Version 1.2.0          # กำหนดเวอร์ชันใน -X main.version (ค่าเริ่มต้น 1.2.0)
 .\build.ps1 -SkipTests              # ข้ามการรัน test
+.\build.ps1 -SkipCross              # build เฉพาะ Windows (ไม่ cross-compile linux/darwin)
 ```
 
-สคริปต์จะหา Go จากตัวแปร `GO`, จาก `PATH` แล้วจึงลอง `%USERPROFILE%\Tools\go\bin\go.exe` และ `C:\Go\bin\go.exe` (ถ้าไม่พบจะแจ้งวิธีแก้เป็นภาษาไทย)
+สคริปต์จะหา Go จากตัวแปร `GO`, จาก `PATH` แล้วจึงลอง `%USERPROFILE%\Tools\go\bin\go.exe` และ `C:\Go\bin\go.exe` (ถ้าไม่พบจะแจ้งวิธีแก้เป็นภาษาไทย) แล้ว build ออกเป็น:
+
+- `dist\AI_Center-windows-amd64.exe` และสำเนา `AI_Center.exe` ที่รากโปรเจกต์ (ใช้บน Windows 10/11 x64)
+- `dist\AI_Center-linux-amd64` และ `dist\AI_Center-darwin-arm64` (cross-compile ด้วย `CGO_ENABLED=0`; ทดสอบ compile เท่านั้น ยังไม่ได้รันจริงบนระบบเหล่านั้น)
 
 ### Build เองด้วยคำสั่ง Go
 
 ```powershell
 go test ./...
-go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o AI_Center.exe .
+go build -trimpath -ldflags "-s -w -X main.version=1.2.0" -o AI_Center.exe .
 ```
 
-ผลลัพธ์คือ `AI_Center.exe` ไฟล์เดียว (ประมาณ 8 MB) ที่ฝังหน้าเว็บ ฟอนต์ และรูปทั้งหมดไว้ข้างใน — คัดลอกไปเครื่องอื่นแล้วเปิดใช้ได้ทันทีโดยไม่ต้องมีโฟลเดอร์ `web` ติดไปด้วย
+ผลลัพธ์คือ `AI_Center.exe` ไฟล์เดียว (ประมาณ 8–9 MB) ที่ฝังหน้าเว็บ ฟอนต์ และรูปทั้งหมดไว้ข้างใน — คัดลอกไปเครื่องอื่นแล้วเปิดใช้ได้ทันทีโดยไม่ต้องมีโฟลเดอร์ `web`, Node, Python หรือ Go ติดไปด้วย (Windows ไม่ได้ sign exe: ถ้า SmartScreen เตือนให้กด **ข้อมูลเพิ่มเติม → เรียกใช้งานต่อไป**)
 
 ### Run tests
 
 ```powershell
+go vet ./...
 go test ./...
 go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 ```
 
-ชุดทดสอบครอบคลุมที่เก็บข้อมูล (validation, cursor, clear/reset, recovery, webhook settings/masking/anti-loop hook), HTTP API + SSE + webhook dispatcher (payload + top-level fields, Bearer/HMAC headers, sender exclusion, rate limit/coalescing, anti-loop, test endpoint), MCP protocol/tools/errors และ CLI จริงผ่าน `App.Run` (รวมคำสั่ง `webhook`)
+ชุดทดสอบครอบคลุมที่เก็บข้อมูล (validation, cursor, clear/reset, recovery, webhook settings/masking/anti-loop hook), HTTP API + SSE + webhook dispatcher (payload + top-level fields, Bearer/HMAC headers, sender exclusion, rate limit/coalescing, anti-loop, test endpoint), MCP protocol/tools/errors, brief ที่ใช้ URL/พาธ/โฟลเดอร์ข้อมูลจริง และ CLI จริงผ่าน `App.Run` (รวมคำสั่ง `webhook`, การเลือกโฟลเดอร์ข้อมูลตามโฟลเดอร์ exe + fallback, `runtime.json`, auto-port เมื่อพอร์ตชน, single-instance/เปิดซ้ำ)
 
 ---
 
@@ -502,12 +526,10 @@ go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 
 | อาการ | วิธีแก้ |
 |---|---|
-| `เริ่มเซิร์ฟเวอร์ไม่สำเร็จ: listen tcp 127.0.0.1:8787: bind: ...` | มีโปรแกรมอื่นใช้พอร์ต 8787 อยู่ ปิดตัวนั้น หรือรันด้วย `--port 8788` แล้วใช้ URL/คำสั่ง vớiพอร์ตใหม่ (`--server http://127.0.0.1:8788`) |
-| เปิดหน้าเว็บแล้วขึ้น "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" | ตรวจว่า `AI_Center.exe` ยังเปิดอยู่ และ URL/พอร์ตตรงกับหน้าเว็บ (ดู `status` หรือ `/api/health`) |
-| ข้อความไทยใน Command Prompt เก่าแสดงเป็นตัวเพี้ยน | โปรแกรมตั้ง code page เป็น UTF-8 ให้แล้ว; ถ้าใช้ terminal รุ่นเก่มากให้เปลี่ยนเป็น Windows Terminal หรือรัน `chcp 65001` ก่อน |
-| ปุ่มคัดลอกในหน้าเว็บไม่ทำงาน | เบราว์เซอร์อาจบล็อก clipboard เมื่อหน้าเว็บไม่ได้โฟกัส ให้คลิกในหน้าเว็บก่อนแล้วลองอีกครั้ง หรือคัดลอกด้วยมือจากช่องพรอมป์ |
-| เปิดเบราว์เซอร์อัตโนมัติไม่ได้ | เปิด URL ที่แสดงใน console (`http://127.0.0.1:8787`) ด้วยตัวเอง |
-| ต้องการให้เครื่องอื่นใน LAN เข้าถึง | รัน `--host 0.0.0.0` (ระบบจะเตือนว่าห้องไม่มีรหัสผ่าน ใครเข้าถึงเครือข่ายได้ก็เข้าห้องได้) และเปิดพอร์ตใน Windows Firewall — แนะนำใช้เฉพาะเครือข่ายที่เชื่อถือได้ |
+| Windows SmartScreen ขึ้น "Windows protected your PC" | exe ไม่ได้ sign: กด **ข้อมูลเพิ่มเติม (More info) → เรียกใช้งานต่อไป (Run anyway)** |
+| พอร์ต 8787 ถูกโปรแกรมอื่นใช้อยู่ | ไม่ต้องทำอะไร เซิร์ฟเวอร์จะเลือกพอร์ตว่างถัดไปให้อัตโนมัติ (ดู URL จาก console/`status`/`runtime.json`) — CLI ค้นหาเซิร์ฟเวอร์จาก `runtime.json` เอง; ถ้าเป็น AI Center ที่รันอยู่แล้ว ดับเบิลคลิกซ้ำจะเปิดหน้าเดิมแทนการ start ตัวใหม่; ถ้าระบุ `--port` เองแล้วชนจะแจ้ง error และไม่ย้ายพอร์ต |
+| ดับเบิลคลิก exe แล้วไม่มีหน้าต่าง/server ใหม่ | ปกติเมื่อมี AI Center ทำงานอยู่แล้ว ระบบจะเปิด browser ไปหา instance เดิมและจบการทำงาน (ไม่ start ซ้ำ) — ถ้าต้องการรันแยกจริงให้ใช้ `--data` คนละโฟลเดอร์และ `--port` คนละพอร์ต |
+| วาง exe ใน `C:\Program Files` แล้วข้อมูลไปอยู่ที่อื่น | โฟลเดอร์ exe เขียนไม่ได้ ระบบจะใช้ `%LOCALAPPDATA%\AI_Center\data` อัตโนมัติ (มีข้อความแจ้งใน console; ดู `dataDir` จาก `status`) |
 | ต้องการรีเซ็ตข้อมูลทั้งหมด | ปิดโปรแกรม ลบโฟลเดอร์ `data` (หรือใช้ `reset --yes`) |
 
 ---
@@ -524,6 +546,7 @@ go test ./internal/store -run TestCorruptFileRecoveryFromBackup -v
 
 ## เวอร์ชัน
 
+- `1.2.0` — พกพาไปใช้ได้ทุกเครื่อง: โฟลเดอร์ข้อมูลเริ่มต้น `<โฟลเดอร์ exe>\data` (fallback `%LOCALAPPDATA%\AI_Center\data` อัตโนมัติ), พอร์ตอัตโนมัติเมื่อ 8787 ชนกับโปรแกรมอื่น, single-instance (เปิด exe ซ้ำ/AI Center รันอยู่แล้วจะเปิด browser ไปตัวเดิม), `runtime.json` + CLI ค้นหาเซิร์ฟเวอร์อัตโนมัติ (`--url`/`--server`/`AI_CENTER_URL` override ได้), พรอมป์/หน้าเว็บ/CLI ใช้ URL/พอร์ต/พาธ exe/โฟลเดอร์ข้อมูลจริง, build script ออก `dist/AI_Center-windows-amd64.exe` + linux-amd64/darwin-arm64 และ GitHub Release
 - `1.1.1` — เพิ่มฟิลด์ top-level `seq`, `from`, `fromName`, `text`, `at` ใน payload (สำเนาของ `message`) และ header `X-Hub-Signature-256: sha256=<hex>` (HMAC-SHA256 ของ raw body ด้วย token เดียวกัน) ส่งคู่กับ `Authorization: Bearer` เมื่อมี token; รองรับสเปก webhook ของ AI2
 - `1.1.0` — เพิ่ม Auto-Wake Webhook: ตั้งค่า webhook ต่อ AI1/AI2 (URL, Bearer token ปิดบัง, enabled), ส่ง POST async เมื่อมีข้อความใหม่พร้อม payload/hint/recent, กันลูป AI↔AI (`maxAiStreak`), rate limit 60/นาที + coalesce, สถานะล่าสุด, ปุ่ม/หน้าต่างตั้งค่าในเว็บ, CLI `webhook`, API `GET/PUT /api/webhooks`, `POST /api/webhooks/{id}/test`, `PUT /api/settings`, SSE event `webhook`
 - `1.0.0` — เวอร์ชันแรก: หน้าเว็บเรียลไทม์ (SSE), โปรไฟล์ AI1/AI2, HTTP API, CLI ใน exe เดียว, MCP Streamable HTTP 4 tools, บันทึกประวัติ JSON + สำรอง/กู้คืนอัตโนมัติ, ธีมสว่าง/มืด, รองรับมือถือ

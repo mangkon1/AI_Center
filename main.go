@@ -7,7 +7,7 @@ import (
 )
 
 // version is overridden at build time with -ldflags "-X main.version=...".
-var version = "1.1.1"
+var version = "1.2.0"
 
 func main() {
 	enableUTF8Console()

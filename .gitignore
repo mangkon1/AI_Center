@@ -1,6 +1,7 @@
 # Build output (created by build.ps1 / build.bat)
 /AI_Center.exe
 *.exe
+/dist/
 
 # Runtime data written next to the executable
 /data/

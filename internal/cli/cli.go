@@ -34,11 +34,12 @@ const defaultServerURL = "http://127.0.0.1:8787"
 
 // App bundles the I/O and version used by a CLI invocation.
 type App struct {
-	Version    string
-	Out        io.Writer
-	Err        io.Writer
-	Stdin      io.Reader
-	HTTPClient *http.Client
+	Version     string
+	Out         io.Writer
+	Err         io.Writer
+	Stdin       io.Reader
+	HTTPClient  *http.Client
+	OpenBrowser func(string) error
 }
 
 // Run executes the CLI with process standard streams.
@@ -99,6 +100,8 @@ func (a *App) printHelp(w io.Writer) {
 การใช้งาน:
   AI_Center.exe [serve] [--port 8787] [--data DIR] [--no-open]
       เปิดเซิร์ฟเวอร์และหน้าเว็บ (ค่าเริ่มต้นเมื่อไม่ใส่คำสั่ง หรือดับเบิลคลิกไฟล์ exe)
+      ถ้าพอร์ต 8787 ไม่ว่างและเป็นโปรแกรมอื่น จะเลือกพอร์ตว่างถัดไปให้อัตโนมัติ
+      ถ้า AI Center รันอยู่แล้ว (พอร์ตหรือ runtime.json) จะเปิดหน้าเว็บของตัวเดิมแล้วจบ
 
   AI_Center.exe brief --as AI1
       แสดงพรอมป์/บทบาทของ AI1 พร้อมวิธีเชื่อมต่อ (นำไปวางให้ AI ได้ทันที)
@@ -124,18 +127,20 @@ func (a *App) printHelp(w io.Writer) {
       กำหนดจำนวนข้อความ AI ต่อเนื่องสูงสุดก่อนหยุดปลุกอัตโนมัติ (กันลูป AI↔AI)
 
   AI_Center.exe status
-      ตรวจสอบสถานะเซิร์ฟเวอร์
+      ตรวจสอบสถานะเซิร์ฟเวอร์ (ค้นหาเซิร์ฟเวอร์ที่รันอยู่ให้อัตโนมัติ)
 
   AI_Center.exe clear --yes     ล้างประวัติแชท (เก็บโปรไฟล์ไว้)
   AI_Center.exe reset --yes     รีเซ็ตห้องทั้งหมดเป็นค่าเริ่มต้น
   AI_Center.exe version | help
 
 ตัวแปรสภาพแวดล้อม:
-  AI_CENTER_URL   URL เซิร์ฟเวอร์สำหรับคำสั่งฝั่งไคลเอนต์ (ค่าเริ่มต้น http://127.0.0.1:8787)
-  AI_CENTER_DATA  โฟลเดอร์เก็บข้อมูลสำหรับ serve
+  AI_CENTER_URL   URL เซิร์ฟเวอร์สำหรับคำสั่งฝั่งไคลเอนต์ (ถ้าไม่ตั้ง จะอ่านจาก runtime.json ก่อน แล้วจึงใช้ http://127.0.0.1:8787)
+  AI_CENTER_DATA  โฟลเดอร์เก็บข้อมูลสำหรับ serve (ไม่ต้องใช้ถ้าใช้ --data)
   AI_CENTER_PORT  พอร์ตเริ่มต้นสำหรับ serve
+  AI_CENTER_NO_OPEN=1  ไม่เปิดเบราว์เซอร์อัตโนมัติ
 
-ทุกคำสั่งฝั่งไคลเอนต์รองรับ --server URL และ --json
+ทุกคำสั่งฝั่งไคลเอนต์รองรับ --server URL และ --json (คำสั่ง send/read/brief/profile/status/clear/reset รองรับ --url เป็นชื่อพ้องของ --server)
+ถ้าไฟล์ exe อยู่คนละโฟลเดอร์กับที่ยืนอยู่ ให้เรียกด้วยพาธเต็ม เช่น & "C:\path\to\AI_Center.exe" status
 ดูตัวเลือกเพิ่มเติม: AI_Center.exe <คำสั่ง> --help
 `)
 }
@@ -156,17 +161,50 @@ func envTrue(name string) bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
+func probeHostFor(host string) string {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	switch h {
+	case "", "0.0.0.0", "::":
+		return "127.0.0.1"
+	}
+	return h
+}
+
+func httpURLFor(host string, port int) string {
+	return "http://" + net.JoinHostPort(probeHostFor(host), strconv.Itoa(port))
+}
+
+func (a *App) launchBrowser(rawURL string) error {
+	if a.OpenBrowser != nil {
+		return a.OpenBrowser(rawURL)
+	}
+	return openBrowser(rawURL)
+}
+
+func (a *App) useExistingInstance(baseURL string, noBrowser bool) int {
+	fmt.Fprintln(a.Out, "")
+	fmt.Fprintf(a.Out, "  พบ AI Center ที่ทำงานอยู่แล้ว: %s\n", baseURL)
+	fmt.Fprintln(a.Out, "  ไม่เริ่มเซิร์ฟเวอร์ซ้ำ — ใช้ instance เดิม")
+	if noBrowser {
+		fmt.Fprintln(a.Out, "  (โหมด --no-open: ไม่เปิดเบราว์เซอร์อัตโนมัติ)")
+	} else if err := a.launchBrowser(baseURL); err != nil {
+		fmt.Fprintf(a.Out, "  เปิดเบราว์เซอร์อัตโนมัติไม่สำเร็จ — เปิด %s เองได้เลย\n", baseURL)
+	}
+	return 0
+}
+
 func (a *App) runServe(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
-	port := fs.Int("port", envInt("AI_CENTER_PORT", 8787), "พอร์ตของเซิร์ฟเวอร์ (ค่าเริ่มต้น 8787)")
+	port := fs.Int("port", envInt("AI_CENTER_PORT", 8787), "พอร์ตของเซิร์ฟเวอร์ (ค่าเริ่มต้น 8787; ถ้าไม่ว่างจะเลือกพอร์ตว่างถัดไปอัตโนมัติ เว้นแต่ระบุ flag นี้เอง)")
 	host := fs.String("host", "127.0.0.1", "โฮสต์ที่ bind (ค่าเริ่มต้น 127.0.0.1 เปิดเฉพาะเครื่องนี้)")
-	dataDir := fs.String("data", "", "โฟลเดอร์เก็บข้อมูล (ค่าเริ่มต้น: data ข้างไฟล์ exe)")
+	dataDir := fs.String("data", "", "โฟลเดอร์เก็บข้อมูล (ค่าเริ่มต้น: data ข้างไฟล์ exe; ถ้าเขียนไม่ได้จะใช้ %LOCALAPPDATA%\\AI_Center\\data)")
 	noOpen := fs.Bool("no-open", false, "ไม่เปิดเว็บเบราว์เซอร์อัตโนมัติ")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe [serve] [flags]")
 		fmt.Fprintln(a.Out, "")
 		fmt.Fprintln(a.Out, "เปิดเซิร์ฟเวอร์ AI Center และหน้าเว็บสำหรับให้ AI สองตัวคุยกัน")
+		fmt.Fprintln(a.Out, "ถ้า AI Center รันอยู่แล้ว จะไม่เริ่มซ้ำแต่เปิดหน้าเว็บของตัวเดิมให้")
 		fmt.Fprintln(a.Out, "")
 		fmt.Fprintln(a.Out, "Flags:")
 		fs.PrintDefaults()
@@ -186,41 +224,110 @@ func (a *App) runServe(args []string) int {
 		fmt.Fprintln(a.Err, "ผิดพลาด: --port ต้องอยู่ระหว่าง 0 ถึง 65535")
 		return 2
 	}
+	explicitPort := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "port" {
+			explicitPort = true
+		}
+	})
 	hostVal := strings.TrimSpace(*host)
 	if hostVal == "" {
 		hostVal = "127.0.0.1"
 	}
+	initialPort := *port
+	noBrowser := *noOpen || envTrue("AI_CENTER_NO_OPEN")
 
-	st, err := a.openStore(*dataDir)
+	// If something already serving AI Center sits on the requested port, reuse
+	// it instead of starting a duplicate instance.
+	if initialPort > 0 {
+		probeURL := httpURLFor(hostVal, initialPort)
+		if _, ok := a.probeHealth(probeURL); ok {
+			return a.useExistingInstance(probeURL, noBrowser)
+		}
+	}
+
+	// runtime.json also catches an existing instance that auto-moved to another
+	// port earlier (for example because port 8787 was taken by another app).
+	dataDirPath, err := a.resolveDataDir(*dataDir)
+	if err != nil {
+		fmt.Fprintf(a.Err, "เปิดคลังข้อมูลไม่สำเร็จ: %v\n", err)
+		return 1
+	}
+	if url, ok := a.liveRuntimeInstance(dataDirPath); ok {
+		return a.useExistingInstance(url, noBrowser)
+	}
+	exePath := currentExecutable()
+	st, err := store.Open(dataDirPath)
 	if err != nil {
 		fmt.Fprintf(a.Err, "เปิดคลังข้อมูลไม่สำเร็จ: %v\n", err)
 		return 1
 	}
 
-	ln, err := net.Listen("tcp", net.JoinHostPort(hostVal, strconv.Itoa(*port)))
+	ln, err := net.Listen("tcp", net.JoinHostPort(hostVal, strconv.Itoa(initialPort)))
 	if err != nil {
-		fmt.Fprintf(a.Err, "เริ่มเซิร์ฟเวอร์ไม่สำเร็จ: %v\n", err)
-		fmt.Fprintf(a.Err, "คำแนะนำ: ปิดโปรแกรมที่ใช้พอร์ต %d อยู่ หรือเลือกพอร์ตอื่นด้วย --port %d\n", *port, *port+1)
-		return 1
+		if explicitPort {
+			fmt.Fprintf(a.Err, "เริ่มเซิร์ฟเวอร์ไม่สำเร็จ: %v\n", err)
+			fmt.Fprintf(a.Err, "คำแนะนำ: ปิดโปรแกรมที่ใช้พอร์ต %d อยู่ หรือเลือกพอร์ตอื่นด้วย --port %d\n", initialPort, initialPort+1)
+			return 1
+		}
+		// Port is taken by some other program: try the next free ports.
+		found := false
+		for p := initialPort + 1; p <= 65535 && p <= initialPort+50; p++ {
+			cand, lerr := net.Listen("tcp", net.JoinHostPort(hostVal, strconv.Itoa(p)))
+			if lerr == nil {
+				ln = cand
+				err = nil
+				*port = p
+				found = true
+				break
+			}
+			// A second AI Center on a later port is also an existing instance.
+			candURL := httpURLFor(hostVal, p)
+			if _, ok := a.probeHealth(candURL); ok {
+				return a.useExistingInstance(candURL, noBrowser)
+			}
+		}
+		if !found {
+			fmt.Fprintf(a.Err, "เริ่มเซิร์ฟเวอร์ไม่สำเร็จ: %v\n", err)
+			fmt.Fprintf(a.Err, "คำแนะนำ: ปิดโปรแกรมที่ใช้พอร์ต %d อยู่ หรือเลือกพอร์ตอื่นด้วย --port\n", initialPort)
+			return 1
+		}
+		if initialPort > 0 {
+			fmt.Fprintf(a.Out, "  พอร์ต %d ไม่ว่าง ใช้พอร์ต %d แทนอัตโนมัติ\n", initialPort, *port)
+		}
 	}
 	actualPort := *port
 	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
 		actualPort = tcpAddr.Port
 	}
-	displayHost := hostVal
-	switch hostVal {
-	case "0.0.0.0", "::", "[::]":
-		displayHost = "127.0.0.1"
-	}
-	baseURL := "http://" + net.JoinHostPort(displayHost, strconv.Itoa(actualPort))
+	baseURL := httpURLFor(hostVal, actualPort)
 
 	webServer := server.New(server.Config{
-		Store:   st,
-		Version: a.Version,
-		Host:    hostVal,
-		Port:    actualPort,
+		Store:      st,
+		Version:    a.Version,
+		Host:       hostVal,
+		Port:       actualPort,
+		Executable: exePath,
 	})
 	defer webServer.Close()
+
+	rt := runtimeInfo{
+		Port:       actualPort,
+		Host:       hostVal,
+		URL:        baseURL,
+		PID:        os.Getpid(),
+		StartedAt:  time.Now().UTC(),
+		Version:    a.Version,
+		Executable: exePath,
+		DataDir:    dataDirPath,
+	}
+	runtimeWritten := false
+	if werr := writeRuntime(dataDirPath, rt); werr != nil {
+		fmt.Fprintf(a.Out, "  หมายเหตุ: เขียนไฟล์ runtime ไม่สำเร็จ (%v) — CLI อาจค้นหาเซิร์ฟเวอร์อัตโนมัติไม่ได้\n", werr)
+	} else {
+		runtimeWritten = true
+		defer removeRuntime(dataDirPath, rt)
+	}
 
 	requestCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
@@ -232,7 +339,10 @@ func (a *App) runServe(args []string) int {
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 	}
 
-	a.printBanner(baseURL, st, hostVal)
+	a.printBanner(baseURL, st, hostVal, exePath)
+	if runtimeWritten {
+		fmt.Fprintf(a.Out, "  ไฟล์ runtime : %s\n", runtimePath(dataDirPath))
+	}
 	if msg := st.Warning(); msg != "" {
 		fmt.Fprintf(a.Out, "  หมายเหตุ     : %s\n", msg)
 	}
@@ -245,14 +355,13 @@ func (a *App) runServe(args []string) int {
 		errCh <- httpSrv.Serve(ln)
 	}()
 
-	noBrowser := *noOpen || envTrue("AI_CENTER_NO_OPEN")
 	if noBrowser {
 		fmt.Fprintln(a.Out, "  (โหมด --no-open: ไม่เปิดเบราว์เซอร์อัตโนมัติ)")
 	} else {
 		go func() {
 			select {
 			case <-time.After(350 * time.Millisecond):
-				if err := openBrowser(baseURL); err != nil {
+				if berr := a.launchBrowser(baseURL); berr != nil {
 					fmt.Fprintf(a.Out, "  เปิดเบราว์เซอร์อัตโนมัติไม่สำเร็จ — เปิดลิงก์ด้านบนด้วยตัวเองได้เลย\n")
 				}
 			case <-sigCtx.Done():
@@ -282,14 +391,19 @@ func (a *App) runServe(args []string) int {
 	}
 }
 
-func (a *App) printBanner(baseURL string, st *store.Store, host string) {
+func (a *App) printBanner(baseURL string, st *store.Store, host string, exePath string) {
 	fmt.Fprintln(a.Out, "")
 	fmt.Fprintf(a.Out, "  AI Center v%s — ห้องแชทกลางสำหรับ AI สองตัว\n", a.Version)
 	fmt.Fprintln(a.Out, "  ────────────────────────────────────────────────────────")
 	fmt.Fprintf(a.Out, "  เปิดใช้งานที่ : %s\n", baseURL)
 	fmt.Fprintf(a.Out, "  MCP endpoint : %s/mcp\n", baseURL)
 	fmt.Fprintf(a.Out, "  ไฟล์ข้อมูล   : %s\n", st.Path())
-	fmt.Fprintf(a.Out, "  เริ่มต้นด่วน  : AI_Center.exe brief --as AI1\n")
+	if exePath != "" {
+		fmt.Fprintf(a.Out, "  ไฟล์โปรแกรม  : %s\n", exePath)
+		fmt.Fprintf(a.Out, "  เริ่มต้นด่วน  : & \"%s\" brief --as AI1\n", exePath)
+	} else {
+		fmt.Fprintf(a.Out, "  เริ่มต้นด่วน  : .\\AI_Center.exe brief --as AI1\n")
+	}
 
 	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && !ip.IsLoopback() {
 		fmt.Fprintf(a.Out, "  คำเตือน      : โฮสต์ %s ไม่ใช่ loopback เครื่องอื่นในเครือข่ายอาจเข้าถึงห้องนี้ได้\n", host)
@@ -313,6 +427,21 @@ func uniqueStrings(items []string) []string {
 	return out
 }
 
+// executablePath is a variable so tests can simulate an exe living in another
+// folder (including paths with spaces or Thai characters).
+var executablePath = os.Executable
+
+func currentExecutable() string {
+	exe, err := executablePath()
+	if err != nil {
+		return ""
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
+	}
+	return exe
+}
+
 func (a *App) dataDirCandidates(explicit string) []string {
 	if strings.TrimSpace(explicit) != "" {
 		return []string{explicit}
@@ -321,27 +450,30 @@ func (a *App) dataDirCandidates(explicit string) []string {
 		return []string{env}
 	}
 	var candidates []string
-	if exe, err := os.Executable(); err == nil {
-		if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-			exe = resolved
-		}
+	devBuild := false
+	if exe := currentExecutable(); exe != "" {
 		dir := filepath.Dir(exe)
 		normalized := strings.ToLower(filepath.ToSlash(dir))
-		// When launched with "go run", the binary lives in a temporary go-build
-		// folder, so keep development data next to go.mod instead.
+		// When launched with "go run"/"go test", the binary lives in a temporary
+		// go-build folder, so keep development data next to the source instead.
 		if strings.Contains(normalized, "go-build") {
+			devBuild = true
 			if cwd, cerr := os.Getwd(); cerr == nil {
 				candidates = append(candidates, filepath.Join(cwd, "data"))
 			}
 		} else {
+			// Portable default: <folder containing the exe>\data.
 			candidates = append(candidates, filepath.Join(dir, "data"))
 		}
 	}
+	// Read-only install location fallback (for example Program Files), or the
+	// normal per-user data location when the exe folder cannot be written.
 	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
 		candidates = append(candidates, filepath.Join(local, "AI_Center", "data"))
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(cwd, "data"))
+	} else if devBuild {
+		if cwd, err := os.Getwd(); err == nil {
+			candidates = append(candidates, filepath.Join(cwd, "data"))
+		}
 	}
 	return uniqueStrings(candidates)
 }
@@ -360,27 +492,39 @@ func ensureWritableDir(dir string) error {
 	return nil
 }
 
-func (a *App) openStore(explicit string) (*store.Store, error) {
+// resolveDataDir picks the first writable data directory and returns its
+// absolute path. --data / AI_CENTER_DATA override the exe\data and
+// %LOCALAPPDATA%\AI_Center\data defaults.
+func (a *App) resolveDataDir(explicit string) (string, error) {
 	candidates := a.dataDirCandidates(explicit)
 	var lastErr error
 	for i, dir := range candidates {
-		if err := ensureWritableDir(dir); err != nil {
-			lastErr = fmt.Errorf("%s: %w", dir, err)
+		abs, aerr := filepath.Abs(dir)
+		if aerr != nil {
+			lastErr = fmt.Errorf("%s: %w", dir, aerr)
 			continue
 		}
-		st, err := store.Open(dir)
-		if err != nil {
-			return nil, err
+		if err := ensureWritableDir(abs); err != nil {
+			lastErr = fmt.Errorf("%s: %w", abs, err)
+			continue
 		}
 		if i > 0 {
-			fmt.Fprintf(a.Out, "  ใช้โฟลเดอร์ข้อมูลสำรอง: %s\n", st.Dir())
+			fmt.Fprintf(a.Out, "  ใช้โฟลเดอร์ข้อมูลสำรอง: %s\n", abs)
 		}
-		return st, nil
+		return abs, nil
 	}
 	if lastErr == nil {
 		lastErr = errors.New("ไม่พบโฟลเดอร์ข้อมูลที่เขียนได้")
 	}
-	return nil, lastErr
+	return "", lastErr
+}
+
+func (a *App) openStore(explicit string) (*store.Store, error) {
+	dir, err := a.resolveDataDir(explicit)
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(dir)
 }
 
 func openBrowser(rawURL string) error {
@@ -420,22 +564,32 @@ type apiClient struct {
 }
 
 func (a *App) client(serverFlag string) *apiClient {
-	base := strings.TrimSpace(serverFlag)
+	base := normalizeBaseURL(serverFlag)
 	if base == "" {
-		base = strings.TrimSpace(os.Getenv("AI_CENTER_URL"))
+		base = normalizeBaseURL(os.Getenv("AI_CENTER_URL"))
+	}
+	if base == "" {
+		base = a.discoverServerURL()
 	}
 	if base == "" {
 		base = defaultServerURL
-	}
-	base = strings.TrimRight(base, "/")
-	if !strings.Contains(base, "://") {
-		base = "http://" + base
 	}
 	hc := a.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: 20 * time.Second}
 	}
 	return &apiClient{base: base, hc: hc}
+}
+
+func serverFlagHelp() string {
+	return "URL ของ AI Center (ถ้าไม่ระบุ: ค้นหาจาก runtime.json อัตโนมัติ แล้ว fallback " + defaultServerURL + ")"
+}
+
+func addServerFlag(fs *flag.FlagSet, dst *string, allowURLAlias bool) {
+	fs.StringVar(dst, "server", "", serverFlagHelp())
+	if allowURLAlias {
+		fs.StringVar(dst, "url", "", "ชื่อพ้องของ --server (URL ของ AI Center)")
+	}
 }
 
 func (c *apiClient) do(method, path string, query url.Values, body any, out any) ([]byte, error) {
@@ -489,7 +643,7 @@ func (a *App) fail(err error) int {
 	fmt.Fprintf(a.Err, "ผิดพลาด: %v\n", err)
 	var ce *connError
 	if errors.As(err, &ce) {
-		fmt.Fprintln(a.Err, "เปิดโปรแกรมด้วย AI_Center.exe ก่อน แล้วลองใหม่อีกครั้ง")
+		fmt.Fprintln(a.Err, "เปิดโปรแกรมด้วยการดับเบิลคลิก AI_Center.exe หรือรัน `AI_Center.exe serve` ก่อน แล้วลองใหม่อีกครั้ง (ถ้าใช้พอร์ตอื่น ให้ระบุ --server URL)")
 	}
 	return 1
 }
@@ -549,7 +703,8 @@ func (a *App) runSend(args []string) int {
 	from := fs.String("from", "", "ผู้ส่ง: AI1, AI2 หรือ User (จำเป็น)")
 	fromAlias := fs.String("as", "", "ชื่อเล่นของ --from (ใช้ได้เช่นกัน)")
 	text := fs.String("text", "", "ข้อความที่จะส่ง ใช้ \"-\" เพื่ออ่านจาก stdin (หรือส่งผ่าน pipe ก็ได้)")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe send --from AI1 --text \"ข้อความ\" [--server URL] [--json]")
@@ -609,7 +764,7 @@ func (a *App) runSend(args []string) int {
 		return 2
 	}
 
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	var resp struct {
 		Message   store.Message `json:"message"`
 		LatestSeq int64         `json:"latestSeq"`
@@ -654,7 +809,8 @@ func (a *App) runRead(args []string) int {
 	follow := fs.Bool("follow", false, "เฝ้าดูข้อความใหม่ไปเรื่อย ๆ จนกว่าจะกด Ctrl+C")
 	fs.BoolVar(follow, "watch", false, "เหมือน --follow")
 	interval := fs.Duration("interval", time.Second, "ช่วงเวลาตรวจข้อความใหม่เมื่อใช้ --follow")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON (กับ --follow จะพิมพ์ JSON หนึ่งบรรทัดต่อหน้าเมื่อมีข้อความใหม่)")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe read --as AI1 --since 0 [--limit 50] [--server URL] [--json]")
@@ -705,7 +861,7 @@ func (a *App) runRead(args []string) int {
 		asID = normalized
 	}
 
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	fetch := func(fromSeq int64) (readPage, error) {
 		q := url.Values{}
 		q.Set("since", strconv.FormatInt(fromSeq, 10))
@@ -821,7 +977,8 @@ func (a *App) runBrief(args []string) int {
 	fs := flag.NewFlagSet("brief", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
 	as := fs.String("as", "", "AI ที่ต้องการดูบทบาท: AI1 หรือ AI2 (จำเป็น)")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe brief --as AI1 [--server URL] [--json]")
@@ -847,7 +1004,7 @@ func (a *App) runBrief(args []string) int {
 		fmt.Fprintln(a.Err, "ผิดพลาด: ต้องระบุ --as AI1 หรือ AI2")
 		return 2
 	}
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	q := url.Values{}
 	q.Set("as", id)
 	var resp struct {
@@ -883,7 +1040,8 @@ func (a *App) runProfile(args []string) int {
 	role := fs.String("role", "", "บทบาท/หน้าที่ใหม่ (1-100 ตัวอักษร)")
 	instructions := fs.String("instructions", "", "คำแนะนำสำหรับ AI (สูงสุด 12,000 ตัวอักษร)")
 	instructionsFile := fs.String("instructions-file", "", "อ่านคำแนะนำจากไฟล์ข้อความ UTF-8")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe profile --as AI1 [--name \"...\"] [--role \"...\"] [--instructions \"...\" | --instructions-file FILE]")
@@ -940,7 +1098,7 @@ func (a *App) runProfile(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	var resp struct {
 		Agent store.Agent `json:"agent"`
 	}
@@ -1041,7 +1199,8 @@ func (a *App) runWebhook(args []string) int {
 	clearToken := fs.Bool("clear-token", false, "ลบ token ที่เก็บไว้")
 	test := fs.Bool("test", false, "ส่ง payload ทดสอบไปยัง webhook ของ AI ที่ระบุใน --as")
 	maxStreak := fs.Int("max-ai-streak", 0, "จำนวนข้อความ AI ต่อเนื่องสูงสุดก่อนหยุดปลุกอัตโนมัติ (0-50)")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, false)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน:")
@@ -1071,7 +1230,7 @@ func (a *App) runWebhook(args []string) int {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 
 	if listMode {
 		raw, err := client.do(http.MethodGet, "/api/webhooks", nil, nil, nil)
@@ -1224,7 +1383,8 @@ func jsonTestOK(raw []byte) bool {
 func (a *App) runStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe status [--server URL] [--json]")
@@ -1243,7 +1403,7 @@ func (a *App) runStatus(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	raw, err := client.do(http.MethodGet, "/api/health", nil, nil, nil)
 	if err != nil {
 		return a.fail(err)
@@ -1260,6 +1420,8 @@ func (a *App) runStatus(args []string) int {
 		Messages    int    `json:"messages"`
 		LatestSeq   int64  `json:"latestSeq"`
 		DataDir     string `json:"dataDir"`
+		Executable  string `json:"executable"`
+		RuntimeFile string `json:"runtimeFile"`
 		MCPEndpoint string `json:"mcpEndpoint"`
 		Port        int    `json:"port"`
 	}
@@ -1272,6 +1434,12 @@ func (a *App) runStatus(args []string) int {
 	fmt.Fprintf(a.Out, "  พอร์ต        : %d\n", h.Port)
 	fmt.Fprintf(a.Out, "  MCP endpoint : %s\n", h.MCPEndpoint)
 	fmt.Fprintf(a.Out, "  ไฟล์ข้อมูล   : %s\n", h.DataDir)
+	if h.Executable != "" {
+		fmt.Fprintf(a.Out, "  ไฟล์โปรแกรม  : %s\n", h.Executable)
+	}
+	if h.RuntimeFile != "" {
+		fmt.Fprintf(a.Out, "  ไฟล์ runtime : %s\n", h.RuntimeFile)
+	}
 	fmt.Fprintf(a.Out, "  ข้อความในห้อง: %d ข้อความ (seq ล่าสุด %d)\n", h.Messages, h.LatestSeq)
 	fmt.Fprintf(a.Out, "  ทำงานมาแล้ว  : %s\n", h.Uptime)
 	return 0
@@ -1281,7 +1449,8 @@ func (a *App) runClear(args []string) int {
 	fs := flag.NewFlagSet("clear", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
 	yes := fs.Bool("yes", false, "ยืนยันการล้างประวัติแชท")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe clear --yes [--server URL] [--json]")
@@ -1306,7 +1475,7 @@ func (a *App) runClear(args []string) int {
 		fmt.Fprintln(a.Err, "ผิดพลาด: ต้องยืนยันด้วย --yes")
 		return 2
 	}
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	q := url.Values{}
 	q.Set("confirm", "yes")
 	raw, err := client.do(http.MethodDelete, "/api/messages", q, nil, nil)
@@ -1330,7 +1499,8 @@ func (a *App) runReset(args []string) int {
 	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
 	fs.SetOutput(a.Out)
 	yes := fs.Bool("yes", false, "ยืนยันการรีเซ็ตห้องทั้งหมด")
-	serverFlag := fs.String("server", "", "URL ของ AI Center (ค่าเริ่มต้น "+defaultServerURL+")")
+	serverFlag := ""
+	addServerFlag(fs, &serverFlag, true)
 	jsonOut := fs.Bool("json", false, "แสดงผลเป็น JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Out, "การใช้งาน: AI_Center.exe reset --yes [--server URL] [--json]")
@@ -1355,7 +1525,7 @@ func (a *App) runReset(args []string) int {
 		fmt.Fprintln(a.Err, "ผิดพลาด: ต้องยืนยันด้วย --yes")
 		return 2
 	}
-	client := a.client(*serverFlag)
+	client := a.client(serverFlag)
 	raw, err := client.do(http.MethodPost, "/api/reset", nil, map[string]any{}, nil)
 	if err != nil {
 		return a.fail(err)

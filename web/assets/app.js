@@ -15,6 +15,8 @@
     totalMessages: 0,
     hasOlder: false,
     version: '',
+    dataDir: '',
+    executable: '',
     limits: {
       maxTextRunes: 16000,
       maxNameRunes: 40,
@@ -94,6 +96,30 @@
 
   function mcpURL() {
     return window.location.origin + '/mcp';
+  }
+
+  function cliCommand(rest) {
+    var server = window.location.origin;
+    if (state.executable) {
+      return '& "' + String(state.executable).replace(/"/g, '') + '" ' + rest + ' --server "' + server + '"';
+    }
+    return '.\\AI_Center.exe ' + rest + ' --server "' + server + '"';
+  }
+
+  function updateServerMeta() {
+    var dir = state.dataDir || '';
+    if ($('dataDirMini')) {
+      $('dataDirMini').textContent = dir || 'data';
+      $('dataDirMini').title = dir ? 'โฟลเดอร์เก็บข้อมูลจริง: ' + dir : 'โฟลเดอร์เก็บข้อมูลจริงของเซิร์ฟเวอร์นี้';
+    }
+    if ($('cliPathNote')) {
+      var origin = window.location.origin;
+      if (state.executable) {
+        $('cliPathNote').textContent = 'ใช้พาธเต็มของไฟล์โปรแกรมด้านบน เรียกได้จากทุกโฟลเดอร์ • เซิร์ฟเวอร์จริง: ' + origin;
+      } else {
+        $('cliPathNote').textContent = 'ถ้าอยู่คนละโฟลเดอร์ ให้ใช้พาธเต็มของ AI_Center.exe แทน .\\AI_Center.exe • เซิร์ฟเวอร์จริง: ' + origin;
+      }
+    }
   }
 
   function fmtTime(iso) {
@@ -727,6 +753,9 @@
     state.totalMessages = typeof data.totalMessages === 'number' ? data.totalMessages : state.messages.length;
     state.hasOlder = !!data.hasOlder;
     if (data.version) state.version = data.version;
+    if (typeof data.dataDir === 'string') state.dataDir = data.dataDir;
+    if (typeof data.executable === 'string') state.executable = data.executable;
+    updateServerMeta();
     if (data.limits) {
       Object.keys(state.limits).forEach(function (k) {
         if (typeof data.limits[k] === 'number' && data.limits[k] > 0) state.limits[k] = data.limits[k];
@@ -1083,12 +1112,13 @@
 
     var upper = id === 'ai1' ? 'AI1' : 'AI2';
     var peer = agentName(id === 'ai1' ? 'ai2' : 'ai1').replace(/"/g, "'");
-    var briefCmd = 'AI_Center.exe brief --as ' + upper;
-    var readCmd = 'AI_Center.exe read --as ' + upper + ' --since 0';
-    var sendCmd = 'AI_Center.exe send --from ' + upper + ' --text "สวัสดี ' + peer + '"';
+    var briefCmd = cliCommand('brief --as ' + upper);
+    var readCmd = cliCommand('read --as ' + upper + ' --since 0');
+    var sendCmd = cliCommand('send --from ' + upper + ' --text "สวัสดี ' + peer + '"');
     if ($('cliBriefCmd')) $('cliBriefCmd').textContent = briefCmd;
     if ($('cliReadCmd')) $('cliReadCmd').textContent = readCmd;
     if ($('cliSendCmd')) $('cliSendCmd').textContent = sendCmd;
+    updateServerMeta();
 
     if (options.load) return loadBrief(id);
     return Promise.resolve();
@@ -1566,6 +1596,7 @@
       $('mcpMiniUrl').title = origin + '/mcp';
     }
     if ($('mcpUrl')) $('mcpUrl').textContent = origin + '/mcp';
+    updateServerMeta();
   }
 
   function bindEvents() {
